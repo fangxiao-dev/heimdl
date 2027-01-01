@@ -468,7 +468,7 @@ class Run(unittest.TestCase):
         self.url = f"http://127.0.0.1:{self.port}"
         self.config = self.root / "run.json"
         self.write({"ctl-a": "aaa"})
-        self.lines, self.pids = queue.Queue(), {}
+        self.lines, self.pids, self.spawned = queue.Queue(), {}, set()
 
     def write(self, sessions):
         self.config.write_text(json.dumps({"port": self.port, "db": "board.db", "adapters": {"claude_code": {
@@ -488,6 +488,9 @@ class Run(unittest.TestCase):
             if process.poll() is None:
                 process.kill()
             process.wait(10)
+            for pid in self.spawned:      # 孤儿握着输出管道，不收掉的话下面会一直等
+                if alive(pid):
+                    os.kill(pid, 9)
             reader.join(10)
             process.stdout.close()
 
@@ -503,6 +506,7 @@ class Run(unittest.TestCase):
                 continue
             if line.startswith(f"启动 {name} pid="):
                 self.pids[name] = int(line.strip().rsplit("=", 1)[1])
+                self.spawned.add(self.pids[name])
                 return self.pids[name]
         self.fail(f"没等到 {name} 启动")
 
@@ -523,7 +527,7 @@ class Run(unittest.TestCase):
             time.sleep(0.2)
         self.assertEqual([p for p in pids if alive(p)], [])
 
-    def test_start_restart_reload_and_no_orphans_even_when_killed(self):
+    def test_start_restart_reload_and_no_orphans(self):
         process = self.start()
         core, adapter = self.started("core"), self.started("claude_code")
         self.names(["ctl-a"])
@@ -536,7 +540,8 @@ class Run(unittest.TestCase):
         self.config.write_text("{改到一半", encoding="utf-8")
         time.sleep(1)
         self.assertTrue(alive(reloaded) and alive(core) and process.poll() is None)
-        process.kill()                                   # 强杀，走不到任何清理代码
+        # Windows 上连强杀（走不到任何清理代码）都不留孤儿；别的系统只有正常停止能保证，见 docs/hands-on/
+        process.kill() if os.name == "nt" else process.terminate()
         process.wait(10)
         self.gone([core, again, reloaded])
 

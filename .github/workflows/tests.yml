@@ -1,0 +1,45 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }}, Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.10", "3.x"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m unittest discover -s tests
+
+  layers:
+    name: core knows no host
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.x"
+      - name: No host names in the core or the entry points
+        run: |
+          found=0
+          grep -rniE 'claude|codex|hermes' src/heimdl --exclude-dir=adapters --exclude=run.py || found=$?
+          test "$found" -eq 1   # 1: nothing matched. 0 means a host name; 2 means grep itself failed.
+      - name: Core tests pass without the adapter layer
+        run: |
+          rm -r src/heimdl/adapters src/heimdl/run.py
+          python -m unittest discover -s tests -p test_core.py

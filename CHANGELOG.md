@@ -9,4 +9,5 @@ Notable changes for people who use Heimdl. Nothing has been released yet.
 - The user's name is a setting.
 - The session digest is off by default.
 - Setup instructions and an example launcher configuration.
+- Tests run on Windows, macOS and Linux for every pull request.
 - `tb inbox --space` without `--me` no longer marks anything as seen.
