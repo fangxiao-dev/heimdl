@@ -5,3 +5,7 @@ Notable changes for people who use Heimdl. Nothing has been released yet.
 ## Unreleased
 
 - Project structure and documentation.
+- The board itself: core, web page, MCP server, command line, and adapters for sessions and pull requests, moved from the private version.
+- The user's name is a setting.
+- The session digest is off by default.
+- Setup instructions and an example launcher configuration.

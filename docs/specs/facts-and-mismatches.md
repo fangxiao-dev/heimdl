@@ -31,7 +31,9 @@ A mismatch is the proxy's problem first. By default it is a small mark on the ro
 
 - the user's answer may not have reached the session
 - the responsible session has finished its turn and left a question for the user in chat
-- any other question has stood for 15 minutes without being handled
+- any other question has stood for 15 minutes and nobody else is running the space. A session runs it when it holds the claim and is listening, or was seen within two hours
+
+A question the responsible session asked in chat is covered while it has its own decision on the board that is not processed: an open one, or one answered in the ten minutes before the question was read.
 
 After the user answers, the session's old question is not reported again. If the session shows no progress after 10 minutes, the board says the answer may not have arrived.
 

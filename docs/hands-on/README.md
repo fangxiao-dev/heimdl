@@ -6,4 +6,8 @@ Use one file per topic, named after the topic and not after the date. State the 
 
 Expected behaviour belongs in a [spec](../specs/README.md). If a test or a check can prevent the trap, add that instead.
 
-There are no notes yet. The first ones will come from the migration.
+| Symptom | Note |
+|---|---|
+| New tool fields or reminders never appear | [MCP server keeps running old code](mcp-server-keeps-old-code.md) |
+| A busy session is shown as asking someone else's words | [Session shows someone else's question](session-shows-someone-elses-question.md) |
+| JSON arguments fail on Windows | [PowerShell 5.1 drops quotes](windows-powershell-drops-quotes.md) |

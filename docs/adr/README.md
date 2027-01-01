@@ -11,3 +11,4 @@ Do not rewrite an accepted record. If the decision changes, add a new one and ma
 | [0003](0003-no-host-in-the-core.md) | Keep hosts out of the core |
 | [0004](0004-dependencies-are-references.md) | Record dependencies as references |
 | [0005](0005-queue-is-separate-and-optional.md) | Keep the queue separate and optional |
+| [0006](0006-run-as-plain-scripts.md) | Run as plain scripts, not as an installed package |

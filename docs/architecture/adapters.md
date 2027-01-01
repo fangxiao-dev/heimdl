@@ -24,6 +24,6 @@ All three are optional. Agents in a host without an adapter can still read and w
 |---|---|
 | `claude_code` | Background session state, and optionally a short digest of recent messages |
 | `github` | Pull request state, review, conflicts and checks |
-| `hermes` | Whether the proxy asked the user something in chat |
+| `hermes` | Whether the proxy asked the user something in chat, from a small file a hook on the host writes (such as `{"name": "my-proxy", "question": "", "at": 1700000000}`, `at` in Unix seconds) |
 
-The digest sends session text to the configured model provider. That makes it the one feature that sends session content off the machine, so its documentation and its switch must say so.
+The digest sends session text to the configured model provider. That makes it the one feature that sends session content off the machine. It is off by default, and its switch says so.

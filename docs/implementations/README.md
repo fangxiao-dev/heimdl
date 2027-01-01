@@ -6,6 +6,6 @@ When it is finished, move what lasts as described in the [documentation map](../
 
 | Work | State |
 |---|---|
-| [Initial migration](2027-01-01-initial-migration/README.md) | Documents drafted; code not moved |
+| [Initial migration](2027-01-01-initial-migration/README.md) | Code moved on a branch; publishing and switch-over pending |
 | [Ready for review](2027-01-01-ready-for-review/README.md) | Planned, after the migration |
 | [Show the queue](2027-01-01-queue-source/README.md) | Planned, once the queue service has proved useful |

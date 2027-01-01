@@ -19,7 +19,7 @@ A task has a key that is unique within its space and does not change. Its title,
 | `paused` | Set aside |
 | `done` | Closed |
 
-Changing the title, status, next action, stage or outside wait of a closed task is rejected unless the same request also sets its state.
+Changing the title, status, next action, stage, outside wait or prerequisites of a closed task is rejected unless the same request also sets its state.
 
 **Closing is always a judgement.** A merged pull request never closes a task. The board only points out that the task has not been updated since.
 
@@ -32,6 +32,10 @@ Changing the title, status, next action, stage or outside wait of a closed task 
 | `related` | Connected, but not blocking |
 
 `waits_for` rejects a key that does not exist, the task itself, and any cycle. When every task in the list is closed, the board reports that the wait is over.
+
+### Waits read from text
+
+When `waits_for` is empty but a task says it is waiting, the board also recognises a wait from its words: a pull request number that exactly one other task binds, or the full title or key of another task in `waiting_on`. These are shown and drawn like listed prerequisites, but they never declare the task unblocked as a whole: when one of them arrives the board says which. What it cannot tell is reported as unknown.
 
 A dependency means the later task **cannot** proceed. Doing tasks one at a time by choice is not a dependency and must not be recorded as one.
 

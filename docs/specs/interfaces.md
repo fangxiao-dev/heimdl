@@ -1,6 +1,6 @@
 # Interfaces
 
-The web page, the MCP server and the command line all call the same local HTTP API. None of them has rules of its own. This page states what callers can rely on; the field-by-field reference will arrive with the code.
+The web page, the MCP server and the command line all call the same local HTTP API. None of them has rules of its own. This page states what callers can rely on; the [API reference](api.md) lists the fields.
 
 ## HTTP
 
@@ -8,6 +8,7 @@ The web page, the MCP server and the command line all call the same local HTTP A
 - Bodies are UTF-8 JSON, and times are Unix seconds.
 - Every write names its writer.
 - A write returns what was actually stored. Without that response, an agent must not claim that something was recorded.
+- A write to tasks, decisions or claims also returns the mismatches in that space.
 - Errors say what was wrong and how to correct it.
 
 ## MCP
