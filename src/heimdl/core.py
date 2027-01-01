@@ -30,6 +30,9 @@ WAITER_TTL = 30
 LIVE_WINDOW = 24 * 3600         # 读取过期超过这么久的会话不再进“未归类”
 DIGEST_INTERVAL = (300, 60, 3600)     # 默认、最短、最长
 SESSION_STATES = ("running", "waiting", "done", "failed", "unreadable")
+# status_text 页面不用，只给 agent 看，不随 --lang 变
+STATUS_TEXT = {"open": "等他定", "saved": "已保存", "seen": "agent 已看到",
+               "processed": "已处理", "withdrawn": "已撤回", "note": "留言"}
 TASK_STATES = ("active", "planned", "paused", "done")
 VAGUE_WAIT = re.compile(r"前一[个件]|上一[个件]|前面|前置")
 PR_NUMBER = re.compile(r"/(\d+)/?$")
@@ -830,9 +833,9 @@ class Store:
         return status, overdue
 
     def _finish(self, db, value, status, overdue):
-        value["status"], value["status_text"], value["unseen_overdue"] = status, self.t("status." + status), overdue
+        value["status"], value["status_text"], value["unseen_overdue"] = status, STATUS_TEXT[status], overdue
         if status == "seen":
-            value["status_text"] += self.t("core.seenBy", by=value["seen_by"])
+            value["status_text"] += f"（{value['seen_by']}）"
         value["space"] = db.execute("SELECT name FROM spaces WHERE id=?", (value.pop("space_id"),)).fetchone()["name"]
         if overdue:
             value["copy_text"] = self.t("core.copy", space=value["space"], id=value["id"])
@@ -1374,7 +1377,7 @@ class Store:
                     "unreadable": len({f["name"] for f in facts if f["state"] == "unreadable"}),
                 })
             out.sort(key=lambda s: (not s["pending"], not s["mismatches"], -(s["changed_at"] or 0)))
-            return {"spaces": out, "unassigned": homeless, "digest": self._digest_status(db), "user": self.user,
+            return {"lang": self.lang, "spaces": out, "unassigned": homeless, "digest": self._digest_status(db), "user": self.user,
                     "cursor": self._cursor(db), "now": self.now()}
 
     def space(self, name):

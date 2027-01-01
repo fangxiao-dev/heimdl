@@ -1,6 +1,6 @@
 # API reference
 
-The field-level companion of [Interfaces](interfaces.md). Values the page shows (`text`, `status_text`, the errors it can run into) follow `--lang`. Messages meant only for agents, such as command and tool errors and the reminders after a write, are in Chinese.
+The field-level companion of [Interfaces](interfaces.md). Values the page shows (mismatch and change `text`, `copy_text`, the errors it can run into) follow `--lang`. Values meant only for agents, such as `status_text`, command and tool errors and the reminders after a write, are in Chinese.
 
 ## Conventions
 
@@ -43,7 +43,7 @@ A write returns what was stored. `update`, `ask`, `answer`, `done`, `claim` and 
 | Endpoint | Returns |
 |---|---|
 | `GET /api/texts` | `lang` and the wording for the page in that language |
-| `GET /api/spaces` | Home. `spaces[]` in display order, `unassigned[]`, `digest`, `user`, `cursor`, `now` |
+| `GET /api/spaces` | Home. `spaces[]` in display order, `unassigned[]`, `digest`, `user`, `lang`, `cursor`, `now` |
 | `GET /api/space?name=` | One space: its fields, `owner`, `tasks[]`, `decisions[]` and `loose_messages[]` not tied to a task, `groups[]`, `queued[]`, `tucked`, `graph`, `session_mismatches[]`, `unassigned[]`, `pending_count`, `waiters`, `agent_waiting`, `updated_at`, `updated_by`, `cursor` |
 | `GET /api/task?space=&task=` | A task card with all its decisions and messages, `related_tasks` and the latest 50 `changes` |
 | `GET /api/brief[?space=]` | A short overview for agents: unfinished `tasks`, open `decisions` and `messages`, `spaces` with `owner`, `mismatches`, `hints`, `cursor`, and `closed` keys when one space is asked for |

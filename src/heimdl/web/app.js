@@ -4,7 +4,7 @@
 
 const POLL_MS = 10000;
 let BY = 'user';      // 拍板人的名字，以服务给的为准
-let TX = {};      // 当前语言的词条，启动时向服务要（/api/texts）
+let TX = {}, LANG = '';      // 当前语言和它的词条，启动时向服务要（/api/texts）
 function tx(key, vars = {}) {
   const entry = TX[key], s = entry && typeof entry === 'object' ? (vars.n === 1 ? entry.one : entry.other) : entry;
   return s == null ? key : s.replace(/\{(\w+)\}/g, (m, name) => (name in vars ? vars[name] : m));
@@ -163,6 +163,7 @@ async function refresh() {
     S.skew = sp.now - Date.now() / 1000;
     S.spaces = sp; S.at = sp.now; S.fail = null;
     BY = sp.user || BY;
+    if (sp.lang && sp.lang !== LANG) return location.reload();      // 服务换了语言重启过：词条和它发来的话要对得上
     if (baseCursor == null) { baseCursor = sp.cursor; store.set('tb.cursor', baseCursor); }
     trackHome(sp.spaces);
     if (spc) {
@@ -578,7 +579,7 @@ function waitText(t) {
   /* 只在短进度里写了在等什么的，详情和展开行照样要看得到 */
   const w = t.waiting_on || (t.display_state === 'waiting' && t.stage) || '', ds = t.decisions || [];
   if (w && ds.some((d) => d.status === 'saved' || d.status === 'seen') && !ds.some((d) => d.status === 'open'))
-    return w.replace(/(你的答复(?!（)|your answer(?! \())/gi, (m) => m + tx('ui.answeredNote'));
+    return w.replace(LANG === 'en' ? /你的答复(?!（)|\byour answer\b(?! \()/gi : /你的答复(?!（)/g, (m) => m + tx('ui.answeredNote'));
   return w;
 }
 function spaceCard(sp) {
@@ -618,7 +619,7 @@ const lostFact = (f) => f.reply === tx('core.replyLost');
 /* 标题旁的小蓝点：上次打开之后变过 */
 const newDot = () => h('span', { class: 'dot', role: 'img', 'aria-label': tx('ui.updated'), title: tx('ui.updated') });
 const toggle = (set, key) => () => { set.has(key) ? set.delete(key) : set.add(key); render(); };
-const waitLabel = (t) => { const w = waitText(t); return w && (/^(等|wait)/i.test(w) || !t.waiting_on ? w : tx('ui.waitingFor', { what: w })); };
+const waitLabel = (t) => { const w = waitText(t); return w && (/^(等|wait(ing)?\b)/i.test(w) || !t.waiting_on ? w : tx('ui.waitingFor', { what: w })); };
 /* ---------- 在等谁 ---------- */
 const openWaits = (t) => (t.waits || []).filter((w) => !w.done);
 /* 有结果的那句话；没有结果为 ''。还在转圈（接着做了）的不算 */
@@ -1303,11 +1304,16 @@ if (location.protocol === 'file:') {
 async function boot() {
   for (;;) {
     try {
-      const got = await (await fetch('/api/texts', { cache: 'no-store' })).json();
-      TX = got.texts; document.documentElement.lang = got.lang === 'zh' ? 'zh-CN' : 'en';
-      break;
-    } catch { await new Promise((ok) => setTimeout(ok, 2000)); }
+      const res = await fetch('/api/texts', { cache: 'no-store', signal: AbortSignal.timeout(8000) });
+      const got = res.ok && await res.json();
+      if (got && got.texts) { TX = got.texts; LANG = got.lang; break; }
+    } catch { /* 和答得不对一样处理 */ }
+    // 还不知道语言，两种都写上
+    $('#head').replaceChildren(h('p', { class: 'empty' }, 'Cannot reach the server, retrying. 连不上服务，正在重试。'));
+    await new Promise((ok) => setTimeout(ok, 2000));
   }
+  $('#head').replaceChildren();
+  document.documentElement.lang = LANG === 'zh' ? 'zh-CN' : 'en';
   $('#brand').textContent = document.title = tx('ui.title');
   $('#gear').setAttribute('aria-label', tx('ui.digestSettings')); $('#setp').setAttribute('aria-label', tx('ui.digestSettings'));
   $('#drawer').setAttribute('aria-label', tx('ui.taskDetails'));

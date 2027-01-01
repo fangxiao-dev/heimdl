@@ -84,7 +84,16 @@ def clip(text: str) -> str:
     return text if len(text) <= CLIP else text[:HEAD] + "…" + text[HEAD + 1 - CLIP:]
 
 
-ENGLISH = "\n页面是英文的：summary 和 attention 都用英文写，summary 不超过 40 个单词，attention 不超过 15 个单词。"
+# 页面是英文时，把提示里关于用哪种语言、多长的三处换掉；两种要求不能同时留着
+ENGLISH = (("summary 用中文不超过 60 字", "summary 用英文不超过 40 个单词"), ("超过 60 字必须压缩", "超过 40 个单词必须压缩"),
+           ("attention 不超过 25 个汉字", "attention 用英文，不超过 15 个单词"))
+
+
+def system_prompt() -> str:
+    prompt = SYSTEM
+    for chinese, english in ENGLISH if texts.DEFAULT_LANG == "en" else ():
+        prompt = prompt.replace(chinese, english)
+    return prompt
 
 
 def ask_model(key: str, messages: list, name: str, model: str = MODEL, endpoint: str = ENDPOINT,
@@ -98,7 +107,7 @@ def ask_model(key: str, messages: list, name: str, model: str = MODEL, endpoint:
         payload["pending"] = pending
     # 开着思考但用最低档；上限要同时容下思考和答案
     body = {"model": model, "max_tokens": 1500, "thinking": {"type": "enabled"}, "reasoning_effort": "low",
-            "system": SYSTEM + (ENGLISH if texts.DEFAULT_LANG == "en" else ""), "messages": [{"role": "user", "content": json.dumps(payload, ensure_ascii=False)}]}
+            "system": system_prompt(), "messages": [{"role": "user", "content": json.dumps(payload, ensure_ascii=False)}]}
     try:
         request = urllib.request.Request(
             endpoint, data=json.dumps(body).encode("utf-8"), method="POST",

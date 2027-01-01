@@ -9,6 +9,7 @@ import tokenize
 import unittest
 import urllib.request
 from pathlib import Path
+from unittest import mock
 
 SRC = Path(__file__).resolve().parent.parent / "src" / "heimdl"
 sys.path.insert(0, str(SRC))
@@ -66,7 +67,8 @@ class Catalog(unittest.TestCase):
         code = re.sub(r"/\*.*?\*/", lambda m: "\n" * m.group().count("\n"), script, flags=re.S)
         lines = [re.sub(r"(?<![:'\"\\])//.*$", "", line).strip() for line in code.splitlines()]
         # 允许的几处：认用户自己写的中文的正则，剥掉简介开头的全角冒号，没有服务可问时的双语提示
-        allowed = ("test(choice) ?", "function introText", "return w.replace(/", "const waitLabel", "Open this through the Heimdl server")
+        allowed = ("test(choice) ?", "function introText", "return w.replace(", "const waitLabel", "Open this through the Heimdl server",
+                   "Cannot reach the server, retrying")
         self.assertEqual([line for line in lines if CJK.search(line) and not any(a in line for a in allowed)], [])
         self.assertFalse(CJK.search((SRC / "web" / "index.html").read_text(encoding="utf-8")))
 
@@ -75,7 +77,8 @@ def strings(value, path=""):
     """接口返回里的每个字符串。变化记录的 old / new 是库里存的原值，页面不直接显示。"""
     if isinstance(value, dict):
         for key, item in value.items():
-            if not (path.endswith(".changes[]") and key in ("old", "new")):
+            # status_text 页面不用，只给 agent 看，保持中文
+            if key != "status_text" and not (path.endswith(".changes[]") and key in ("old", "new")):
                 yield from strings(item, f"{path}.{key}")
     elif isinstance(value, list):
         for item in value:
@@ -139,10 +142,21 @@ class EnglishBoard(unittest.TestCase):
             with self.assertRaises(error) as caught:
                 call()
             seen.append({"error": str(caught.exception.args[0])})
+        self.assertRegex(store.task("Store", "pay")["messages"][0]["status_text"], "已")      # 给 agent 的状态词不随语言变
         left = sorted({(path, value) for doc in seen for path, value in strings(doc) if CJK.search(value)})
         self.assertEqual(left, [])
         kinds = {m["kind"] for doc in seen for m in doc.get("session_mismatches", [])}
         self.assertTrue(kinds, "数据没有触发任何对不上，这条检查就没查到那些话")
+
+
+class DigestPrompt(unittest.TestCase):
+    @unittest.skipUnless((SRC / "adapters").is_dir(), "没有适配层")
+    def test_the_english_prompt_replaces_every_chinese_instruction(self):
+        from adapters import digest
+        for chinese, _ in digest.ENGLISH:         # 原句一改，替换就静默失效
+            self.assertIn(chinese, digest.SYSTEM)
+        with mock.patch.object(texts, "DEFAULT_LANG", "en"):
+            self.assertNotIn("用中文", digest.system_prompt())
 
 
 class Setting(unittest.TestCase):
