@@ -1213,7 +1213,8 @@ function render() {
 function fitOptions() {
   for (const el of document.querySelectorAll('.opts.few')) {
     const w = el.clientWidth;
-    if (!w || el.fitted === w) continue;      // 宽度没变就不再动：来回切换会让滚到底的页面跳一下
+    // 宽度没变、也没撑出去就不再动：来回切换会让滚到底的页面跳一下。撑出去说明字变大了
+    if (!w || (el.fitted === w && el.scrollWidth <= w)) continue;
     el.fitted = w;
     el.classList.add('row');
     if (el.scrollWidth > w) el.classList.remove('row');

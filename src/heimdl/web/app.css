@@ -464,12 +464,13 @@ button.flag:hover,.flag[aria-expanded=true]{color:var(--warn-ink);background:var
 @media(hover:none),(pointer:coarse),(max-width:700px){
   .back{width:44px;height:44px;margin-left:-12px}
   .hmain h1{padding:7px 0}
-  .head .info{width:44px;height:44px;margin:-9px -10px -9px -8px}      /* 点按 44px，版面上只占 26px */
+  .head .info{width:44px;height:44px;margin:-9px -12px -9px -4px}      /* 点按 44px，版面上只占 28px；左边距不超过和返回按钮的间距 */
   .head button.flag{width:44px;height:44px;margin:-9px -10px -9px 0}
   .hmain .htitle{gap:12px}
   .views button{min-height:44px;min-width:56px}
   .hsub{padding-left:36px}
   .acts .linkbtn,.dec .btn{min-height:44px;min-width:44px}
-  .dec>.acts{margin:-4px 0 -8px}      /* 点按区吃进黄色区的内边距，看上去仍然紧 */
+  .dec>.acts{margin-top:-4px}
+  .dec>.acts:last-child{margin-bottom:-8px}      /* 点按区吃进黄色区的内边距，看上去仍然紧；下面还有东西时不吃，免得点错 */
   .dec .noteln input,.dec .edit input{min-height:44px}
 }
