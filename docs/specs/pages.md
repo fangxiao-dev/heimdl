@@ -6,11 +6,15 @@ The interface is in Chinese. This document describes its behaviour, not its word
 
 One card for each space: name, overall progress, and the most urgent decision if there is one. Spaces with decisions come first, then those with prominent mismatches, then the most recently changed.
 
+## Space: header
+
+Back, the space name and the view switch share one line; the switch moves to its own line when they do not fit. The overall progress sits below. The header does not count the decisions waiting: they are visible in the list, in yellow.
+
 ## Space: list view (default)
 
 A single column with one card per group and one row per task.
 
-- **A task with a decision is open and comes first**, and so does its group. The question, background, options and suggestion are in the row, and the user answers there.
+- **A task with a decision is open and comes first**, and so does its group. The question, background, options and suggestion are in the row, and the user answers there. Two or three options sit side by side, each as wide as its text, when they fit on one line; otherwise each takes a full line.
 - **Other tasks take one line**: state icon, title, a dot if something changed since the last visit, pull request badges and the stage. Details appear on hover or keyboard focus, or by expanding the row on a phone.
 - **Waiting tasks fold into one line** at the bottom of the group, which names what each is waiting for. A task is not folded if the user has to act on it or if what it waited for has happened.
 - **Closed tasks** fold into the group heading as a count. Planned and paused tasks sit at the bottom of the page. Either kind stays in the group while something about it needs attention, and a queued task comes out when it is the user's turn or it is unblocked.

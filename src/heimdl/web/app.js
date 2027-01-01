@@ -275,7 +275,7 @@ function decBlock(d, ctx) {
   const detail = ctx === 'detail', key = 'a:' + d.id, busy = !!mem.busy[key];
   const q = (lab) => h('p', { class: 'q' }, h('span', { class: 'lab' }, lab), d.question);
   const box = h('section', { class: 'dec ' + (detail ? '' : 'card-mode ') + (d.status === 'open' ? '' : d.status === 'processed' ? 'processed' : 'answered'), 'data-dec': d.id });
-  const options = (cur, onPick) => h('div', { class: 'opts' }, d.options.map((o) =>
+  const options = (cur, onPick) => h('div', { class: 'opts' + (d.options.length === 2 || d.options.length === 3 ? ' few' : '') }, d.options.map((o) =>
     h('button', { class: 'opt' + (cur === o ? ' cur' : '') + (mem.err[key] && mem.err[key].choice === o ? ' failed' : ''), type: 'button', disabled: busy, onclick: () => onPick(o) },
       h('span', { class: 't' }, o), d.suggestion && d.suggestion === o && h('span', { class: 'rec' }, '建议'))));
   const input = (draftKey, ph, onEnter) => {
@@ -996,12 +996,16 @@ function renderHome() {
 /* 没挂到任务的会话：有要他出面的才出卡，其余收进标题旁的小标志 */
 const sessionSig = (f) => [f.name, f.link, sessText(f), f.reply, f.mismatches, f.digest];
 const sessionNotes = (list) => list.map((f) => h('div', { class: 'sess' }, factLine(f), (f.mismatches || []).map((m) => h('p', { class: 'note' }, m.text)), digestNode(f.digest)));
-/* 页面标题一行；notes 是归不到任何一行的情况 */
-function headNode(key, title, notes, ...rest) {
-  if (!notes.length) return h('header', { class: 'head' }, rest[0], title, rest.slice(1));
-  const flag = flagBtn(key, '会话情况', 'flag:' + key);
-  flag.setAttribute('data-tip-anchor', key); tipWire(flag, key);
-  return h('header', { class: 'head' }, rest[0], h('div', { class: 'htitle' }, title, flag), tipNode(key, '会话情况', notes), rest.slice(1));
+/* 页面标题一行；notes 是归不到任何一行的情况。给了 back 的（空间页）：返回和标题并排，rest 跟在后面 */
+function headNode(key, title, notes, back, ...rest) {
+  let tipBox = null;
+  if (notes.length) {
+    const flag = flagBtn(key, '会话情况', 'flag:' + key);
+    flag.setAttribute('data-tip-anchor', key); tipWire(flag, key);
+    title = h('div', { class: 'htitle' }, title, flag); tipBox = tipNode(key, '会话情况', notes);
+  }
+  if (!back) return h('header', { class: 'head' }, title, tipBox);
+  return h('header', { class: 'head sp' }, h('div', { class: 'hmain' }, back, title), tipBox, rest);
 }
 function smNode(name, list) {
   return h('div', { class: 'sm' }, list.map((s) => h('div', { class: 'smr' },
@@ -1017,16 +1021,15 @@ function renderSpace(r) {
   }
   markSeen('s:' + name, sp.seq);
   const idle = isIdle();
-  const stats = [];
-  if (entry && entry.pending_count > 0) stats.push(h('span', { class: 'needn' }, entry.pending_count + ' 件要你定'));
+  const stats = [];      // 几件要你定不在这里说：下面的黄色区已经说了
   if (entry && entry.mismatches) stats.push(h('span', { class: 'bad' }, entry.mismatches + ' 处要你看'));
   const unbound = sp.unassigned || [], calm = unbound.filter((f) => !hasLoud(f)), known = new Set(unbound.map((f) => f.name));
   const orphan = (sp.session_mismatches || []).filter((m) => !isLoud(m) && !(m.tasks || []).length && !known.has(m.session));
   const hk = 's:' + name;
   mount($('#head'), [{ key: 'h:' + name, sig: JSON.stringify([sp.name, sp.intro, sp.summary, stats.map((n) => n.textContent), calm.map(sessionSig), orphan, mem.peek.has(hk), minute(), !!sp.graph, mem.view]), build: () => headNode(hk,
     [h('h1', null, sp.name, infoBtn(sp))], sessionNotes(calm).concat(orphan.map((m) => h('p', { class: 'note' }, m.text))),
-    h('button', { class: 'crumb', type: 'button', onclick: up }, icon('back'), '全部空间'),
-    sp.summary && h('p', null, sp.summary), stats.length > 0 && h('div', { class: 'corner' }, dots(stats)), viewSwitch(sp)) }]);
+    h('button', { class: 'back', type: 'button', title: '全部空间', 'aria-label': '全部空间', 'data-focus': 'back', onclick: up }, icon('back')),
+    viewSwitch(sp), (sp.summary || stats.length > 0) && h('div', { class: 'hsub' }, sp.summary && h('p', null, sp.summary), stats.length > 0 && h('div', { class: 'corner' }, dots(stats)))) }]);
   const sm = (sp.session_mismatches || []).filter(isLoud);
   mount($('#sm'), sm.length ? [{ key: 'sm', sig: JSON.stringify(sm), build: () => smNode(name, sm) }] : []);
   const closedAsking = depsOn(sp) ? sp.tasks.filter((t) => t.state === 'done' && rowState(t, sharedOf(sp, t.key)).full) : [];
@@ -1199,11 +1202,25 @@ function render() {
   if (S.spaces) { if (!r.space) renderHome(); else renderSpace(r); }
   renderSettings(false);
   if (r.task && S.spaces) renderDrawer(r); else closeDrawer();
+  fitOptions();
   document.title = (r.space ? r.space + ' · ' : '') + '任务总览';
   if (pop.btn && !document.contains(pop.btn)) popHide();
   tipPlace();
   if (mem.scrollErr) { const e = document.querySelector('[data-err="' + mem.scrollErr + '"]'); mem.scrollErr = null; if (e) { const b = e.parentElement && e.parentElement.querySelector('.rowbtn .btn'); (b || e).scrollIntoView({ block: 'nearest' }); } }
 }
+
+/* 两三个短选项一行放得下就并排，放不下照旧竖排。放不放得下只有量了才知道 */
+function fitOptions() {
+  for (const el of document.querySelectorAll('.opts.few')) {
+    const w = el.clientWidth;
+    // 宽度没变、也没撑出去就不再动：来回切换会让滚到底的页面跳一下。撑出去说明字变大了
+    if (!w || (el.fitted === w && el.scrollWidth <= w)) continue;
+    el.fitted = w;
+    el.classList.add('row');
+    if (el.scrollWidth > w) el.classList.remove('row');
+  }
+}
+window.addEventListener('resize', fitOptions);
 
 /* ---------- 启动 ---------- */
 document.addEventListener('pointerdown', () => { mem.down = true; mem.lastTouch = Date.now(); }, true);

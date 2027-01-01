@@ -65,8 +65,17 @@ svg.i{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.7;stro
 .crumb:hover{background:var(--chip);color:var(--ink)}
 .head h1{margin:0;font-size:24px;line-height:1.3;letter-spacing:-.4px;overflow-wrap:anywhere}
 .head p{margin:0;color:var(--ink2);font-size:14px;overflow-wrap:anywhere}
+/* 空间页头两行：返回、标题、看法切换；下面是整体进展。放不下时切换器换到下一行靠右 */
+.head.sp{flex-direction:row;flex-wrap:wrap;align-items:center;gap:2px 12px;margin-bottom:12px}
+.hmain{flex:1 1 auto;min-width:0;display:flex;align-items:flex-start;gap:4px}
+.hmain h1,.hmain .htitle{min-width:0}
+.hmain .htitle{flex-wrap:nowrap}      /* 标题折行时小标志仍在它旁边，不单占一行 */
+.back{flex:none;display:grid;place-items:center;width:32px;height:32px;margin-left:-8px;border-radius:var(--r2);color:var(--ink2)}
+.back:hover{background:var(--chip);color:var(--ink)}
+.back svg.i{width:18px;height:18px}
+.head.sp>.tip.inline{order:1;flex:1 1 100%}
+.hsub{order:2;flex:1 1 100%;display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 14px;padding-left:28px}
 .corner{color:var(--ink2);font-size:12.5px;line-height:1.7}
-.needn{color:var(--warn-ink);background:var(--warn-bg);padding:1px 8px;border-radius:999px;font-weight:700;box-shadow:inset 0 0 0 1px var(--warn-line)}
 .corner .bad,.cardfoot .bad{color:var(--danger);font-weight:650}
 .corner .warn,.cardfoot .warn{color:var(--warn-ink);font-weight:650}
 .grid{display:grid;gap:18px;align-items:stretch;grid-template-columns:repeat(auto-fill,minmax(min(340px,100%),1fr))}
@@ -131,7 +140,7 @@ a.chip:hover{background:var(--teal-soft)}
 @media(pointer:coarse){.info{width:32px;height:32px;margin:-6px 0 -6px 0}}
 
 /* ---- 待定事项（写在卡片里） ---- */
-.dec{display:flex;flex-direction:column;gap:9px;padding:11px 12px;border-left:3px solid var(--warn-line);border-radius:0 var(--r2) var(--r2) 0;background:var(--warn-bg);color:var(--ink)}
+.dec{display:flex;flex-direction:column;gap:7px;padding:9px 12px;border-left:3px solid var(--warn-line);border-radius:0 var(--r2) var(--r2) 0;background:var(--warn-bg);color:var(--ink)}
 .dec.answered{border-left-color:var(--blue-line);background:var(--field)}
 .dec.processed{border-left-color:var(--teal);background:var(--teal-soft)}
 .dec .lab{display:inline-block;margin-right:8px;font-size:12px;font-weight:700;letter-spacing:.04em;color:var(--warn-ink);vertical-align:1px}
@@ -141,12 +150,15 @@ a.chip:hover{background:var(--teal-soft)}
 .dec .bg{margin:0;font-size:13px;line-height:1.6;color:var(--ink2);overflow-wrap:anywhere;white-space:pre-wrap}
 .dec.card-mode .bg{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .opts{display:flex;flex-direction:column;gap:7px}
+.opts.row{flex-direction:row}
+.opts.row .opt{flex:none;width:auto;min-width:72px;padding-left:16px;padding-right:16px;white-space:nowrap}
 .opt{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;padding:9px 12px;border:1px solid var(--line);border-radius:var(--r2);background:var(--card);text-align:left;font-size:14px;line-height:1.4;overflow-wrap:anywhere;transition:border-color .12s,background .12s}
 .opt:hover:not(:disabled){border-color:var(--teal);background:var(--teal-soft)}
 .opt.cur{border-color:var(--blue-line);background:var(--blue-soft)}
 .opt .t{flex:1;min-width:0}
 .rec{flex:none;padding:1px 7px;border-radius:999px;background:var(--teal-soft);color:var(--teal);font-size:11.5px;font-weight:650;box-shadow:inset 0 0 0 1px var(--teal-line)}
-.acts{display:flex;gap:4px 16px;flex-wrap:wrap;align-items:center}
+.acts{display:flex;gap:0 16px;flex-wrap:wrap;align-items:center}
+.acts .linkbtn{padding-top:2px;padding-bottom:2px}
 .linkbtn{align-self:flex-start;padding:7px 2px;color:var(--ink2);font-size:13px;text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:3px}
 .linkbtn:hover{color:var(--ink);text-decoration-color:var(--ink2)}
 .noteln{display:flex;align-items:center;gap:8px;padding:0 0 2px 2px;border-bottom:1px dashed var(--muted)}
@@ -282,7 +294,7 @@ a.chip:hover{background:var(--teal-soft)}
 .usage{margin:0;color:var(--muted);font-size:12.5px;font-variant-numeric:tabular-nums}
 .setp .hint{margin:0}
 .warnt{color:var(--warn-ink)}
-.corner .bad,.corner .warn,.corner .needn{white-space:nowrap}
+.corner .bad,.corner .warn{white-space:nowrap}
 
 /* ---- 第三轮：按注意力分段 ---- */
 .sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
@@ -361,7 +373,7 @@ button.gc:hover{color:var(--ink)}
 .qw{margin-left:auto;color:var(--muted);font-size:13px;overflow-wrap:anywhere}
 .qrow:focus-visible,.qsum:focus-visible{outline-offset:-2px}
 .waits{border-top:1px solid var(--line);color:var(--ink2)}
-.views{display:inline-flex;align-self:flex-start;width:max-content;gap:2px;margin-top:10px;padding:3px;border-radius:var(--r2);background:var(--chip)}
+.views{display:inline-flex;width:max-content;gap:2px;margin-left:auto;padding:3px;border-radius:var(--r2);background:var(--chip)}
 .views button{min-height:30px;padding:3px 16px;border-radius:var(--r1);color:var(--ink2);font-size:13px}
 .views button[aria-pressed=true]{background:var(--card);color:var(--ink);font-weight:650;box-shadow:0 1px 3px rgba(0,0,0,.14)}
 .dep{grid-column:1/-1;min-width:0}      /* #grid2 是多列网格，图要占整行 */
@@ -447,3 +459,18 @@ button.flag:hover,.flag[aria-expanded=true]{color:var(--warn-ink);background:var
   .tr.slim .tm{align-self:center;row-gap:8px}   /* 32px 的标志框上下各多出 6px，短进度换行时别被它压到 */
 }
 @media(max-width:600px){.tr>.tip.inline,.tr>.late{margin-left:0}}
+
+/* 手指点的地方不小于 44px：空间页头和黄色区 */
+@media(hover:none),(pointer:coarse),(max-width:700px){
+  .back{width:44px;height:44px;margin-left:-12px}
+  .hmain h1{padding:7px 0}
+  .head .info{width:44px;height:44px;margin:-9px -12px -9px -4px}      /* 点按 44px，版面上只占 28px；左边距不超过和返回按钮的间距 */
+  .head button.flag{width:44px;height:44px;margin:-9px -10px -9px 0}
+  .hmain .htitle{gap:12px}
+  .views button{min-height:44px;min-width:56px}
+  .hsub{padding-left:36px}
+  .acts .linkbtn,.dec .btn{min-height:44px;min-width:44px}
+  .dec>.acts{margin-top:-4px}
+  .dec>.acts:last-child{margin-bottom:-8px}      /* 点按区吃进黄色区的内边距，看上去仍然紧；下面还有东西时不吃，免得点错 */
+  .dec .noteln input,.dec .edit input{min-height:44px}
+}
