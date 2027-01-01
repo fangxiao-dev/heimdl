@@ -855,6 +855,8 @@ function depShell() {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   const board = h('div', { class: 'dep-board' }, svg, h('div', { class: 'dep-cols' }));
   board.addEventListener('scroll', depEnds, { passive: true });
+  const sized = new ResizeObserver(depEnds);      // 窗口缩放、字体到位、详情关掉后滚动条回来，都只看图的尺寸
+  sized.observe(board); sized.observe(board.lastElementChild);
   const root = h('section', { class: 'dep', 'aria-label': '依赖' }, h('p', { class: 'dep-hint' }), h('div', { class: 'dep-frame' }, board), h('p', { class: 'dep-foot' }), h('div', { class: 'dep-rest' }));
   const nodeOf = (e) => e.target.closest('.node');
   const hover = (k) => { if (k !== mem.hov) { mem.hov = k; paintDeps(); } };
@@ -882,6 +884,7 @@ function renderDeps(space, sp) {
   if (gone(mem.sel)) mem.sel = null;
   if (gone(mem.hov)) mem.hov = null;
   const active = document.activeElement, focused = active && root.contains(active) ? active.getAttribute('data-focus') : null;
+  const focusedAt = focused && active.closest('.node') && active.closest('.node').dataset.node;
   const node = (k) => { const t = byKey.get(k), shared = sharedOf(sp, k); return { key: 'n:' + k, sig: depSig(t, space, shared, G), build: () => depNode(t, space, shared, G) }; };
   const head = (key, text, n) => ({ key, sig: text + n, build: () => h('h2', { class: 'dep-h' }, text, h('span', null, n)) });
   mount(cols, G.columns.map((col, i) => ({ key: 'c' + i, sig: 'col', build: () => h('div', { class: 'dep-col' }) })));
@@ -903,7 +906,10 @@ function renderDeps(space, sp) {
       h('b', null, '没有依赖 ' + calm.length + ' 件：'), calm.map((t, i) => h('span', null, t.title, i < calm.length - 1 && '；')), h('span', { class: 'chev', 'aria-hidden': 'true' }))) },
     open && calm.length && grid('c')].filter(Boolean));
   for (const [key, list] of [['u', urgent], ['c', calm]]) { const e = rest.querySelector(':scope > [data-key="' + key + '"]'); if (e) mount(e, list.map((t) => node(t.key))); }
-  if (focused && !root.contains(document.activeElement)) { const e = root.querySelector('[data-focus="' + CSS.escape(focused) + '"]'); if (e) e.focus({ preventScroll: true }); }
+  if (focused && !root.contains(document.activeElement)) {      // 原来那个按钮没了（写法换了、前置少了）：落在这张卡上
+    const e = root.querySelector('[data-focus="' + CSS.escape(focused) + '"]') || (focusedAt && root.querySelector('[data-node="' + CSS.escape(focusedAt) + '"]'));
+    if (e) e.focus({ preventScroll: true });
+  }
   drawEdges(); paintDeps(); depEnds();
   /* 选中的卡刷新后换了列：滚回视野里 */
   const at = mem.sel ? G.columns.findIndex((c) => c.includes(mem.sel)) : null;
@@ -1149,6 +1155,8 @@ function buildDrawer(r, t) {
     t.next && h('p', { class: 'nn' }, mark('→'), sr('下一步：'), h('span', null, t.next)),
     wait && h('p', { class: 'nw' }, h('i', { 'aria-hidden': 'true' }, icon('hourglass')), sr('在等：'), h('span', null, wait))));
   const rel = (t.related_tasks || []).filter((o) => !openWaits(t).some((w) => w.key === o.key));      // “在等”里点过名的不重复
+  /* 点名的 PR 合了、任务还没收口的前置：“在等”不列，依赖图上还画着线，这里要点得到 */
+  for (const w of t.waits || []) if (w.done && !rel.some((o) => o.key === w.key) && ((S.space[r.space] || {}).tasks || []).some((x) => x.key === w.key && x.state !== 'done')) rel.push(w);
   sec('关联任务', rel.length > 0 && h('div', { class: 'rel' }, rel.map((o) => h('button', { type: 'button', onclick: () => go({ space: r.space, task: o.key }) }, o.title))));
   const mk = r.space + '/' + r.task;
   const allDone = mem.moreDone.has(mk);
@@ -1266,9 +1274,9 @@ $('#drawer').addEventListener('scroll', updWhere, { passive: true });
 $('#gear').append(icon('gear'));
 $('#gear').addEventListener('click', () => setSettings(!mem.settingsOpen));
 window.addEventListener('popstate', onRoute);
-window.addEventListener('resize', () => { drawEdges(); paintDeps(); depEnds(); });
+window.addEventListener('resize', () => { drawEdges(); paintDeps(); });
 WIDE.addEventListener('change', () => render());      // 过了 900px，卡上“等谁”的写法要换
-if (document.fonts) document.fonts.ready.then(() => { drawEdges(); paintDeps(); depEnds(); });
+if (document.fonts) document.fonts.ready.then(() => { drawEdges(); paintDeps(); });
 window.addEventListener('hashchange', () => { if (!history.state) history.replaceState({ d: 0 }, ''); onRoute(); });
 window.addEventListener('pagehide', saveCursor);
 const saveDrafts = () => store.set('tb.drafts', mem.drafts);
