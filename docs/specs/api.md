@@ -1,6 +1,6 @@
 # API reference
 
-The field-level companion of [Interfaces](interfaces.md). Field values that a person reads (`text`, `status_text`, errors) are in Chinese, like the interface.
+The field-level companion of [Interfaces](interfaces.md). Values the page shows (`text`, `status_text`, the errors it can run into) follow `--lang`. Messages meant only for agents, such as command and tool errors and the reminders after a write, are in Chinese.
 
 ## Conventions
 
@@ -42,6 +42,7 @@ A write returns what was stored. `update`, `ask`, `answer`, `done`, `claim` and 
 
 | Endpoint | Returns |
 |---|---|
+| `GET /api/texts` | `lang` and the wording for the page in that language |
 | `GET /api/spaces` | Home. `spaces[]` in display order, `unassigned[]`, `digest`, `user`, `cursor`, `now` |
 | `GET /api/space?name=` | One space: its fields, `owner`, `tasks[]`, `decisions[]` and `loose_messages[]` not tied to a task, `groups[]`, `queued[]`, `tucked`, `graph`, `session_mismatches[]`, `unassigned[]`, `pending_count`, `waiters`, `agent_waiting`, `updated_at`, `updated_by`, `cursor` |
 | `GET /api/task?space=&task=` | A task card with all its decisions and messages, `related_tasks` and the latest 50 `changes` |
@@ -124,7 +125,7 @@ Off by default. See [Facts and mismatches](facts-and-mismatches.md#digest-option
 
 ## Launcher configuration
 
-`port`, `db` (relative to the configuration file; default `data/board.db` in the repository), `user`, `allow_origin`, `digest{model, endpoint}` and `adapters`:
+`port`, `db` (relative to the configuration file; default `data/board.db` in the repository), `lang` (`en` by default, or `zh`; passed to the server and the adapters), `user`, `allow_origin`, `digest{model, endpoint}` and `adapters`:
 
 | Adapter | Settings |
 |---|---|

@@ -4,14 +4,20 @@
 
 const POLL_MS = 10000;
 let BY = 'user';      // 拍板人的名字，以服务给的为准
-const STATE_TEXT = { active: '进行中', planned: '未开工', paused: '已暂停', done: '已收口' };
+let TX = {};      // 当前语言的词条，启动时向服务要（/api/texts）
+function tx(key, vars = {}) {
+  const entry = TX[key], s = entry && typeof entry === 'object' ? (vars.n === 1 ? entry.one : entry.other) : entry;
+  return s == null ? key : s.replace(/\{(\w+)\}/g, (m, name) => (name in vars ? vars[name] : m));
+}
+const named = (prefix) => new Proxy({}, { get: (_, key) => TX[prefix + '.' + String(key)] });
+const STATE_TEXT = named('state');
 const CI_MARK = { passed: ['check', 'ok'], failed: ['x', 'bad'], pending: ['ciRun', ''], incomplete: ['ciSkip', ''] };
-const DS_TEXT = { running: '进行中', waiting: '等待中', stalled: '停着', planned: '未开工', paused: '已暂停', done: '已收口' };
+const DS_TEXT = named('ds');
 const DS_ICON = { running: 'doing', waiting: 'idle', stalled: 'stalled', planned: 'planned', paused: 'paused', done: 'done' };
-const SES_TEXT = { running: '运行中', waiting: '停下等人', done: '已结束', failed: '失败', unreadable: '读不到' };
-const PR_TEXT = { open: '打开', draft: '草稿', merged: '已合入', closed: '已关闭', unreadable: '读不到' };
+const SES_TEXT = named('ses');
+const PR_TEXT = named('pr');
 /* CI 的值（适配层给的）：none 不显示；没跑成不标红；不认得的不显示，不露英文 */
-const CI_TEXT = { passed: '通过', failed: '失败', pending: '进行中', incomplete: '没跑成' };
+const CI_TEXT = named('ci');
 const INTERVALS = [1, 5, 15, 60];      // 分钟；接口里的 interval 是秒
 
 /* ---------- 小工具 ---------- */
@@ -56,7 +62,7 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* 存不了只影响“有更新”标记 */ } }
 };
-const KIND_LABEL = { need: '要你定', bad: '要你看一下', doing: '进行中', idle: '等待中', stalled: '停着', planned: '未开工', paused: '已暂停', done: '已收口' };
+const KIND_LABEL = named('kind');
 /* 状态图标：读屏和悬停都有文字。hush：这一行自己有浮层，不再叠系统提示 */
 function stIcon(kind, label, hush) {
   const lab = label === undefined ? KIND_LABEL[kind] : label;
@@ -124,9 +130,9 @@ async function api(path, body) {
     res = await fetch(path, body
       ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ by: BY, ...body }), signal: ctl.signal, cache: 'no-store' }
       : { signal: ctl.signal, cache: 'no-store' });
-  } catch { throw new ApiError('连不上服务', 0); } finally { clearTimeout(timer); }
+  } catch { throw new ApiError(tx('ui.offline'), 0); } finally { clearTimeout(timer); }
   let json = null; try { json = await res.json(); } catch { /* 不是 JSON */ }
-  if (!res.ok) throw new ApiError((json && json.error) || '服务返回 ' + res.status, res.status);
+  if (!res.ok) throw new ApiError((json && json.error) || tx('ui.http', { status: res.status }), res.status);
   return json;
 }
 const spacePath = (n) => '/api/space?name=' + enc(n);
@@ -206,7 +212,7 @@ function noteGone(prev, next) {
 async function submit(key, fn, ok, meta) {
   mem.busy[key] = true; delete mem.err[key]; render();
   try { const r = await fn(); delete mem.busy[key]; if (ok) ok(r); }
-  catch (e) { delete mem.busy[key]; mem.err[key] = { msg: e.message || '没存上', retry: () => submit(key, fn, ok, meta), ...(meta || {}) }; mem.scrollErr = key; if (key === 'settings') mem.forceSet = true; }
+  catch (e) { delete mem.busy[key]; mem.err[key] = { msg: e.message || tx('ui.notSaved'), retry: () => submit(key, fn, ok, meta), ...(meta || {}) }; mem.scrollErr = key; if (key === 'settings') mem.forceSet = true; }
   render(); refresh();
 }
 function patchItem(item) {
@@ -222,9 +228,9 @@ function touch(space, task) { if (task) mem.touched[space + '\u0001' + task] = D
 /* 答复没存上时要说清楚是哪一下没存上，让他重新点；选项和附言都留着 */
 function answerMeta(body) {
   const choice = (body.choice || '').trim();
-  if (choice) return { what: '「' + choice + '」', again: '请再点一次', choice, noRetry: true };
-  if (body.via === 'chat' && !(body.note || '').trim()) return { what: '「已在聊天里答复」', again: '请再点一次', noRetry: true };
-  return { what: '这句附言', again: '请再点保存', noRetry: true };
+  if (choice) return { what: tx('ui.quoted', { text: choice }), again: tx('ui.clickAgain'), choice, noRetry: true };
+  if (body.via === 'chat' && !(body.note || '').trim()) return { what: tx('ui.quoted', { text: tx('ui.answeredInChat') }), again: tx('ui.clickAgain'), noRetry: true };
+  return { what: tx('ui.thatNote'), again: tx('ui.saveAgain'), noRetry: true };
 }
 function answer(d, body) {
   return submit('a:' + d.id, () => api('/api/answer', { id: d.id, ...body }), (item) => {
@@ -251,23 +257,23 @@ async function copyText(t) {
 function stateNodes(it) {
   const out = [], when = it.status === 'processed' ? it.done_at : it.status === 'seen' ? it.seen_at : (it.answered_at || it.at);
   const line = h('div', { class: 'stline' });
-  if (it.status === 'processed') line.append(h('span', { class: 'pill done' }, icon('check'), '已处理'), dots([fmtTime(when), it.done_by]));
-  else if (it.status === 'seen') line.append(h('span', { class: 'pill seen' }, icon('check'), 'agent 已看到'), dots([fmtTime(when), it.seen_by]));
-  else if (it.status === 'saved') line.append(h('span', { class: 'pill' }, '已保存'), fmtTime(when));
+  if (it.status === 'processed') line.append(h('span', { class: 'pill done' }, icon('check'), tx('ui.handled')), dots([fmtTime(when), it.done_by]));
+  else if (it.status === 'seen') line.append(h('span', { class: 'pill seen' }, icon('check'), tx('ui.seen')), dots([fmtTime(when), it.seen_by]));
+  else if (it.status === 'saved') line.append(h('span', { class: 'pill' }, tx('ui.saved')), fmtTime(when));
   else return out;
   out.push(line);
   if (it.status === 'saved' && it.unseen_overdue) {
     const cp = h('button', { class: 'btn small copy', type: 'button', onclick: async () => { if (await copyText(it.copy_text || '')) { mem.copied[it.id] = Date.now(); render(); } } },
-      mem.copied[it.id] ? '已复制' : '复制去叫醒');
-    out.push(h('div', { class: 'overdue' }, h('span', null, '超过 1 分钟没有 agent 看到'), it.copy_text && cp));
+      mem.copied[it.id] ? tx('ui.copied') : tx('ui.copyToWake'));
+    out.push(h('div', { class: 'overdue' }, h('span', null, tx('ui.unseen')), it.copy_text && cp));
   }
-  if (it.status === 'processed' && it.result) out.push(h('p', { class: 'res' }, h('b', null, '结果：'), it.result));
+  if (it.status === 'processed' && it.result) out.push(h('p', { class: 'res' }, h('b', null, tx('ui.result')), it.result));
   return out;
 }
 function errNode(key, noRetry) {
   const e = mem.err[key]; if (!e) return null;
-  return h('div', { class: 'err', role: 'alert', 'data-err': key }, h('span', null, '没存上' + (e.what || '') + '：' + e.msg + (e.again ? '，' + e.again : '')),
-    !noRetry && !e.noRetry && h('button', { class: 'btn small ghost', type: 'button', onclick: e.retry }, '重试'));
+  return h('div', { class: 'err', role: 'alert', 'data-err': key }, h('span', null, tx(e.what ? 'ui.failedWhat' : 'ui.failed', { what: e.what, msg: e.msg }) + (e.again ? tx('ui.and') + e.again : '')),
+    !noRetry && !e.noRetry && h('button', { class: 'btn small ghost', type: 'button', onclick: e.retry }, tx('ui.retry')));
 }
 
 /* ---------- 待定事项 ---------- */
@@ -277,7 +283,7 @@ function decBlock(d, ctx) {
   const box = h('section', { class: 'dec ' + (detail ? '' : 'card-mode ') + (d.status === 'open' ? '' : d.status === 'processed' ? 'processed' : 'answered'), 'data-dec': d.id });
   const options = (cur, onPick) => h('div', { class: 'opts' + (d.options.length === 2 || d.options.length === 3 ? ' few' : '') }, d.options.map((o) =>
     h('button', { class: 'opt' + (cur === o ? ' cur' : '') + (mem.err[key] && mem.err[key].choice === o ? ' failed' : ''), type: 'button', disabled: busy, onclick: () => onPick(o) },
-      h('span', { class: 't' }, o), d.suggestion && d.suggestion === o && h('span', { class: 'rec' }, '建议'))));
+      h('span', { class: 't' }, o), d.suggestion && d.suggestion === o && h('span', { class: 'rec' }, tx('ui.suggested')))));
   const input = (draftKey, ph, onEnter) => {
     const i = h('input', { type: 'text', 'data-focus': draftKey, placeholder: ph, 'aria-label': ph, maxlength: '500', value: mem.drafts[draftKey] || '' });
     i.addEventListener('input', () => { mem.drafts[draftKey] = i.value; });
@@ -288,20 +294,20 @@ function decBlock(d, ctx) {
   if (d.status === 'open' && !d.options.length) {      // 没给选项：写一句话就是答复
     const nk = 'note:' + d.id;
     const save = () => { const v = (mem.drafts[nk] || '').trim(); if (!v) { focusEl(nk); return; } if (!mem.busy[key]) answer(d, { note: v }); };
-    box.append(q('要你定'), d.background && h('p', { class: 'bg' }, d.background),
-      h('div', { class: 'edit' }, input(nk, '写一句话作答', save), h('button', { class: 'btn small', type: 'button', disabled: busy, onclick: save }, '保存')),
-      h('div', { class: 'acts' }, h('button', { class: 'linkbtn', type: 'button', disabled: busy, onclick: () => answer(d, { via: 'chat' }) }, '已在聊天里答复')),
+    box.append(q(tx('ui.yourCall')), d.background && h('p', { class: 'bg' }, d.background),
+      h('div', { class: 'edit' }, input(nk, tx('ui.writeAnswer'), save), h('button', { class: 'btn small', type: 'button', disabled: busy, onclick: save }, tx('ui.save'))),
+      h('div', { class: 'acts' }, h('button', { class: 'linkbtn', type: 'button', disabled: busy, onclick: () => answer(d, { via: 'chat' }) }, tx('ui.answeredInChat'))),
       errNode(key));
     return box;
   }
   if (d.status === 'open') {
     const nk = 'note:' + d.id, open = mem.noteOpen.has(d.id);
-    box.append(q('要你定'), d.background && h('p', { class: 'bg' }, d.background));
-    if (open) box.append(h('div', { class: 'noteln' }, h('span', { class: 'nl' }, '附言'), input(nk, '随选项一起保存', null)));
+    box.append(q(tx('ui.yourCall')), d.background && h('p', { class: 'bg' }, d.background));
+    if (open) box.append(h('div', { class: 'noteln' }, h('span', { class: 'nl' }, tx('ui.note')), input(nk, tx('ui.noteSaved'), null)));
     box.append(options(null, (o) => answer(d, { choice: o, note: (mem.drafts[nk] || '').trim() })));
     box.append(h('div', { class: 'acts' },
-      h('button', { class: 'linkbtn', type: 'button', onclick: () => { mem.noteOpen.has(d.id) ? mem.noteOpen.delete(d.id) : mem.noteOpen.add(d.id); render(); if (mem.noteOpen.has(d.id)) focusEl(nk); } }, open ? '收起' : '补一句话'),
-      h('button', { class: 'linkbtn', type: 'button', disabled: busy, onclick: () => answer(d, { via: 'chat' }) }, '已在聊天里答复')));
+      h('button', { class: 'linkbtn', type: 'button', onclick: () => { mem.noteOpen.has(d.id) ? mem.noteOpen.delete(d.id) : mem.noteOpen.add(d.id); render(); if (mem.noteOpen.has(d.id)) focusEl(nk); } }, open ? tx('ui.collapse') : tx('ui.addNote')),
+      h('button', { class: 'linkbtn', type: 'button', disabled: busy, onclick: () => answer(d, { via: 'chat' }) }, tx('ui.answeredInChat'))));
     box.append(errNode(key));
     return box;
   }
@@ -309,30 +315,30 @@ function decBlock(d, ctx) {
   if (detail && done) {       // 翻篇的事：白底细框，答复一行，结果为主，状态缩在最底下
     box.className = 'dec quiet';
     const note = (d.note || '').trim(), choice = (d.choice || '').trim();
-    const lead = choice ? ['你选了：', h('b', null, choice)] : byChat ? [note ? '你在聊天里答复：' + note : '你已在聊天里答复'] : note ? ['你答复：' + note] : null;
+    const lead = choice ? [tx('ui.youChose'), h('b', null, choice)] : byChat ? [note ? tx('ui.youSaidInChat', { note }) : tx('ui.youAnsweredInChat')] : note ? [tx('ui.youAnswered', { note })] : null;
     box.append(h('p', { class: 'q' }, d.question));
-    if (lead) box.append(h('p', { class: 'ans' }, lead, choice && note && (/[。！？；.!?;]$/.test(choice) ? '' : '；') + note));
-    if (d.result) box.append(h('p', { class: 'res' }, h('b', null, '结果：'), d.result));
-    box.append(h('div', { class: 'foot' }, icon('check'), ['已处理', fmtTime(d.done_at), d.done_by].filter(Boolean).join(' · ')));
+    if (lead) box.append(h('p', { class: 'ans' }, lead, choice && note && (/[。！？；.!?;]$/.test(choice) ? '' : tx('ui.semi')) + note));
+    if (d.result) box.append(h('p', { class: 'res' }, h('b', null, tx('ui.result')), d.result));
+    box.append(h('div', { class: 'foot' }, icon('check'), [tx('ui.handled'), fmtTime(d.done_at), d.done_by].filter(Boolean).join(' · ')));
     return box;
   }
-  box.append(q(done ? '已处理' : '已答复'));
-  if (byChat) box.append(h('div', { class: 'chosen' }, '你说已在聊天里答复'));
-  else if (d.choice) box.append(h('div', { class: 'chosen' }, '你选了：', h('b', null, d.choice)));
+  box.append(q(done ? tx('ui.handled') : tx('ui.answered')));
+  if (byChat) box.append(h('div', { class: 'chosen' }, tx('ui.youSayInChat')));
+  else if (d.choice) box.append(h('div', { class: 'chosen' }, tx('ui.youChose'), h('b', null, d.choice)));
   if (d.note) box.append(h('p', { class: 'say' }, d.note));
   box.append(...stateNodes(d));
   if (!done) {
     const ek = 'edit:' + d.id, editing = mem.edit.has(d.id), re = mem.reopen.has(d.id);
     box.append(h('div', { class: 'acts' },
-      d.options.length > 0 && h('button', { class: 'linkbtn', type: 'button', disabled: busy, onclick: () => { mem.reopen.has(d.id) ? mem.reopen.delete(d.id) : mem.reopen.add(d.id); render(); } }, re ? '取消改选' : '改选'),
-      h('button', { class: 'linkbtn', type: 'button', disabled: busy, onclick: () => { mem.edit.has(d.id) ? mem.edit.delete(d.id) : mem.edit.add(d.id); render(); if (mem.edit.has(d.id)) focusEl(ek); } }, editing ? '收起' : (d.note ? '再补一句' : '补一句话'))));
+      d.options.length > 0 && h('button', { class: 'linkbtn', type: 'button', disabled: busy, onclick: () => { mem.reopen.has(d.id) ? mem.reopen.delete(d.id) : mem.reopen.add(d.id); render(); } }, re ? tx('ui.cancelChange') : tx('ui.change')),
+      h('button', { class: 'linkbtn', type: 'button', disabled: busy, onclick: () => { mem.edit.has(d.id) ? mem.edit.delete(d.id) : mem.edit.add(d.id); render(); if (mem.edit.has(d.id)) focusEl(ek); } }, editing ? tx('ui.collapse') : (d.note ? tx('ui.addMore') : tx('ui.addNote')))));
     if (re) {
-      if (d.status === 'seen') box.append(h('p', { class: 'hint' }, 'agent 已看过上一条，改选会再发一条新答复。'));
+      if (d.status === 'seen') box.append(h('p', { class: 'hint' }, tx('ui.resendHint')));
       box.append(options(byChat ? null : d.choice, (o) => { if (o === d.choice) { mem.reopen.delete(d.id); render(); } else answer(d, { choice: o, note: '' }); }));
     }
     if (editing) {
       const save = () => { const v = (mem.drafts[ek] || '').trim(); if (!v) { focusEl(ek); return; } answer(d, byChat ? { choice: '', note: v, via: 'chat' } : { choice: d.choice || '', note: v }); };
-      box.append(h('div', { class: 'edit' }, input(ek, d.note ? '再补一句' : '补一句话', save), h('button', { class: 'btn small', type: 'button', disabled: busy, onclick: save }, '保存')));
+      box.append(h('div', { class: 'edit' }, input(ek, d.note ? tx('ui.addMore') : tx('ui.addNote'), save), h('button', { class: 'btn small', type: 'button', disabled: busy, onclick: save }, tx('ui.save'))));
     }
     box.append(errNode(key));
   }
@@ -341,15 +347,15 @@ function decBlock(d, ctx) {
 
 /* ---------- 机器实况 ---------- */
 function sessText(f) {
-  if (f.state === 'unreadable') return f.error ? '读不到：' + f.error : '读不到';
+  if (f.state === 'unreadable') return f.error ? tx('ui.unreadableWhy', { why: f.error }) : tx('ses.unreadable');
   const waiting = f.waiting && f.state !== 'failed' && f.state !== 'done';
-  if (waiting) return (f.state === 'running' ? '在等人' : '停下等人') + (f.updated_at ? ' ' + minsAgo(f.updated_at) + ' 分钟' : '');
+  if (waiting) return (f.state === 'running' ? tx('ui.waitingRunning') : tx('ses.waiting')) + (f.updated_at ? ' ' + tx('ui.minutes', { n: minsAgo(f.updated_at) }) : '');
   return SES_TEXT[f.state] || '';
 }
 function factLine(f) {
-  const name = safeUrl(f.link) ? linkOr('会话 ' + f.name, f.link) : h('span', null, '会话 ' + f.name);
-  return h('div', { class: 'fl' + (f.reply === '可能没收到' ? ' warn' : f.state === 'unreadable' ? ' dim' : '') },
-    dots([name, sessText(f), f.read_at ? '读取于 ' + fmtTime(f.read_at) : null, f.reply]));
+  const name = safeUrl(f.link) ? linkOr(tx('session.name', { name: f.name }), f.link) : h('span', null, tx('session.name', { name: f.name }));
+  return h('div', { class: 'fl' + (f.reply === tx('core.replyLost') ? ' warn' : f.state === 'unreadable' ? ' dim' : '') },
+    dots([name, sessText(f), f.read_at ? tx('ui.readAt', { time: fmtTime(f.read_at) }) : null, f.reply]));
 }
 const prNum = (u) => { const m = /\/(\d+)\/?(?:[?#].*)?$/.exec(String(u)); return m ? '#' + m[1] : String(u).replace(/^https?:\/\//, '').slice(0, 30); };
 function prLine(p) {
@@ -363,14 +369,14 @@ const mmText = (m) => m.text;       // 话本身要写清谁、什么事、要�
 const openPrs = (t) => (t.state === 'done' ? [] : (t.pr_facts || []).filter((p) => p.state !== 'merged' && p.state !== 'closed'));
 const prUnknown = (p) => p.state === 'unreadable' || p.state === 'unread';
 const prRank = (p) => (p.conflict ? 0 : p.ci === 'failed' ? 1 : p.review === 'changes_requested' ? 2 : prUnknown(p) ? 3 : p.ci === 'pending' ? 4 : p.review === 'approved' ? 5 : p.state === 'open' ? 6 : 7);
-const prWords = (p) => (prUnknown(p) ? ['读不到'] : [PR_TEXT[p.state], p.conflict && '有冲突',
-  p.review === 'approved' && '已批准', p.review === 'changes_requested' && '审阅要求修改', CI_TEXT[p.ci] && '检查' + CI_TEXT[p.ci]]).filter(Boolean);
+const prWords = (p) => (prUnknown(p) ? [tx('pr.unreadable')] : [PR_TEXT[p.state], p.conflict && tx('ui.conflict'),
+  p.review === 'approved' && tx('ui.approved'), p.review === 'changes_requested' && tx('ui.changesRequested'), CI_TEXT[p.ci] && tx('ui.checks', { ci: CI_TEXT[p.ci] })]).filter(Boolean);
 function prBadge(t, link) {
   const list = openPrs(t).sort((a, b) => prRank(a) - prRank(b)), p = list[0];
   if (!p) return null;
   const state = prUnknown(p) ? 'ask' : p.conflict ? 'prConflict' : p.state === 'draft' ? 'prDraft' : p.review === 'approved' ? 'prApproved' : 'prOpen';
   const mark = !prUnknown(p) && CI_MARK[p.ci];
-  const label = 'PR ' + prNum(p.url) + '：' + prWords(p).join('，') + (list.length > 1 ? '（另有 ' + (list.length - 1) + ' 个没合）' : '');
+  const label = 'PR ' + prNum(p.url) + tx('ui.colon') + prWords(p).join(tx('ui.comma')) + (list.length > 1 ? tx('ui.morePrs', { n: list.length - 1 }) : '');
   const cell = (name, cls) => h('i', { class: 'pi ' + cls, 'aria-hidden': 'true' }, icon(name));
   const kids = [cell(state, p.conflict ? 'bad' : p.review === 'approved' ? 'ok' : ''), prNum(p.url), mark && cell(mark[0], mark[1]), list.length > 1 && h('i', { class: 'more-n' }, '+' + (list.length - 1))];
   const href = link && safeUrl(p.url);
@@ -378,13 +384,13 @@ function prBadge(t, link) {
     : h('span', { class: 'prb', role: 'img', title: label, 'aria-label': label }, kids);
 }
 const prSig = (t) => openPrs(t).map((p) => [p.url, p.state, p.ci, p.review, p.conflict]);
-const blocksNode = (t) => t.state !== 'done' && t.blocks > 0 && h('span', { class: 'blk' }, '卡着 ' + t.blocks + ' 项');
+const blocksNode = (t) => t.state !== 'done' && t.blocks > 0 && h('span', { class: 'blk' }, tx('ui.blocks', { n: t.blocks }));
 function mmNode(list, soft) {
   if (!list || !list.length) return null;
   return h('div', { class: 'mm' + (soft ? ' soft' : '') }, list.map((m) => h('div', null, mmText(m))));
 }
 /* 详情里的会话和 PR：左边状态点加名字，右边淡色的读取时间。颜色只是辅助，状态照样写字 */
-const readAt = (x) => x.read_at && h('span', { class: 'r' }, '读取于 ' + fmtTime(x.read_at));
+const readAt = (x) => x.read_at && h('span', { class: 'r' }, tx('ui.readAt', { time: fmtTime(x.read_at) }));
 const sdot = (kind) => h('i', { class: 'sd ' + kind, 'aria-hidden': 'true' });
 const focusKey = (el, k) => { if (el.tagName === 'A') el.setAttribute('data-focus', k); return el; };
 function sessRow(f) {
@@ -392,7 +398,7 @@ function sessRow(f) {
   const kind = f.waiting && f.state !== 'failed' && f.state !== 'done' ? 'waiting' : f.state;
   const state = sessText(f);
   return h('div', { class: 'lr' }, sdot(kind),
-    h('span', { class: 'l' }, name, state && ' · ' + state, f.doing && ' · 在做' + f.doing.map((t) => '「' + t + '」').join(''), f.reply && h('span', { class: 'reply' + (f.reply === '可能没收到' ? ' warn' : '') }, f.reply)),
+    h('span', { class: 'l' }, name, state && ' · ' + state, f.doing && tx('ui.doing') + f.doing.map((t) => tx('ui.quoted', { text: t })).join(tx('ui.list')), f.reply && h('span', { class: 'reply' + (f.reply === tx('core.replyLost') ? ' warn' : '') }, f.reply)),
     readAt(f));
 }
 function prRow(p) {
@@ -400,7 +406,7 @@ function prRow(p) {
   const kind = p.state === 'unreadable' || p.state === 'unread' ? 'unreadable' : String(p.ci).toLowerCase() === 'failed' ? 'failed' : p.state === 'open' ? 'running' : p.state === 'merged' ? 'waiting' : 'done';
   return h('div', { class: 'lr' }, sdot(kind),
     h('span', { class: 'l' }, focusKey(linkOr('PR ' + prNum(p.url), p.url), 'pr:' + p.url),
-      [PR_TEXT[p.state], p.conflict && '有冲突', p.review === 'approved' && '已批准', p.review === 'changes_requested' && '审阅要求修改', ci && 'CI ' + ci, p.state === 'unreadable' && p.error].filter(Boolean).map((x) => ' · ' + x)),
+      [PR_TEXT[p.state], p.conflict && tx('ui.conflict'), p.review === 'approved' && tx('ui.approved'), p.review === 'changes_requested' && tx('ui.changesRequested'), ci && 'CI ' + ci, p.state === 'unreadable' && p.error].filter(Boolean).map((x) => ' · ' + x)),
     readAt(p));
 }
 /* 摘要比会话读取时间早一小时以上，内容已经过时，不显示 */
@@ -431,7 +437,7 @@ function popShow(btn, text, pinned) {
 function introText(sp) { let t = sp.intro || ''; for (const p of [sp.name + '：', sp.name + ':']) if (t.startsWith(p)) t = t.slice(p.length).trim(); return t; }
 function infoBtn(sp) {
   const text = introText(sp); if (!text) return null;
-  return popWire(h('button', { class: 'info', type: 'button', 'aria-label': sp.name + ' 的简介', 'aria-expanded': 'false', 'aria-controls': 'intro-pop' }, icon('info')), text);
+  return popWire(h('button', { class: 'info', type: 'button', 'aria-label': tx('ui.about', { name: sp.name }), 'aria-expanded': 'false', 'aria-controls': 'intro-pop' }, icon('info')), text);
 }
 function popWire(b, text) {
   b.addEventListener('click', (e) => { e.stopPropagation(); (pop.btn === b && pop.pinned) ? popHide() : popShow(b, text, true); });
@@ -546,13 +552,13 @@ function renderSettings(force) {
   const busy = !!mem.busy.settings, off = !dg.available || busy;
   const ae = document.activeElement, keep = ae && box.contains(ae) && ae.dataset.k;
   box.replaceChildren(...[
-    h('label', { class: 'sw' }, h('input', { type: 'checkbox', 'data-k': 'on', checked: dg.enabled && dg.available, disabled: off, onchange: (e) => saveDigest({ digest_enabled: e.target.checked, digest_interval: dg.interval }) }), h('span', null, '读会话')),
-    !dg.available && h('p', { class: 'hint' }, '没有配置密钥'),
-    h('p', { class: 'hint' }, '开启后，会话名和最近的消息会发给配置的模型服务，离开本机。'),
-    h('div', { class: 'seg' }, INTERVALS.map((m) => h('button', { type: 'button', 'data-k': 'i' + m, 'aria-pressed': String(dg.interval === m * 60), disabled: off, onclick: () => { if (dg.interval !== m * 60) saveDigest({ digest_enabled: !!dg.enabled, digest_interval: m * 60 }); } }, m + ' 分钟'))),
-    h('p', { class: 'usage' }, '今天 ' + dg.calls_today + ' 次 · 输入 ' + dg.in_tokens_today + ' · 输出 ' + dg.out_tokens_today + ' token'),
+    h('label', { class: 'sw' }, h('input', { type: 'checkbox', 'data-k': 'on', checked: dg.enabled && dg.available, disabled: off, onchange: (e) => saveDigest({ digest_enabled: e.target.checked, digest_interval: dg.interval }) }), h('span', null, tx('ui.readSessions'))),
+    !dg.available && h('p', { class: 'hint' }, tx('ui.noKey')),
+    h('p', { class: 'hint' }, tx('ui.digestHint')),
+    h('div', { class: 'seg' }, INTERVALS.map((m) => h('button', { type: 'button', 'data-k': 'i' + m, 'aria-pressed': String(dg.interval === m * 60), disabled: off, onclick: () => { if (dg.interval !== m * 60) saveDigest({ digest_enabled: !!dg.enabled, digest_interval: m * 60 }); } }, tx('ui.minutes', { n: m })))),
+    h('p', { class: 'usage' }, tx('ui.usage', { n: dg.calls_today, input: dg.in_tokens_today, output: dg.out_tokens_today })),
     dg.error && h('p', { class: 'hint warnt' }, dg.error),
-    mem.err.settings && h('div', { class: 'err', role: 'alert' }, '没存上：' + mem.err.settings.msg)].filter(Boolean));
+    mem.err.settings && h('div', { class: 'err', role: 'alert' }, tx('ui.failed', { msg: mem.err.settings.msg }))].filter(Boolean));
   // 保存失败：开关和间隔以服务端当前的值为准，不停在刚点的状态
   if (keep) { const el = box.querySelector('[data-k="' + keep + '"]'); if (el && !el.disabled) el.focus({ preventScroll: true }); }
 }
@@ -572,22 +578,22 @@ function waitText(t) {
   /* 只在短进度里写了在等什么的，详情和展开行照样要看得到 */
   const w = t.waiting_on || (t.display_state === 'waiting' && t.stage) || '', ds = t.decisions || [];
   if (w && ds.some((d) => d.status === 'saved' || d.status === 'seen') && !ds.some((d) => d.status === 'open'))
-    return w.replace(/你的答复(?!（)/g, '你的答复（已答，等 agent 处理）');
+    return w.replace(/(你的答复(?!（)|your answer(?! \())/gi, (m) => m + tx('ui.answeredNote'));
   return w;
 }
 function spaceCard(sp) {
   const nk = 's:' + sp.name, fresh = isNew(nk, sp.seq), p = sp.pending;
   const kind = p ? 'need' : sp.running ? 'doing' : 'idle';
   const card = h('article', { class: 'card' + (p ? ' needbar' : ''), tabindex: '0', 'data-space': sp.name });
-  card.append(h('div', { class: 'row' }, stIcon(kind, p ? '要你定' : ''),
-    h('h2', { class: 'title' }, sp.name, infoBtn(sp)), fresh && h('span', { class: 'tag' }, '有更新'), h('span', { class: 'go', 'aria-hidden': 'true' }, '›')));
+  card.append(h('div', { class: 'row' }, stIcon(kind, p ? tx('ui.yourCall') : ''),
+    h('h2', { class: 'title' }, sp.name, infoBtn(sp)), fresh && h('span', { class: 'tag' }, tx('ui.updated')), h('span', { class: 'go', 'aria-hidden': 'true' }, '›')));
   if (sp.summary) card.append(h('p', { class: 'sub clamp3' }, sp.summary));
-  if (p) card.append(h('button', { class: 'ask', type: 'button', onclick: () => go({ space: sp.name, task: p.task || null }), 'aria-label': '去看要你定的事' },
-    h('b', null, '要你定'), h('span', { class: 'q' }, p.question), p.more > 0 && h('span', { class: 'more' }, '另有 ' + p.more + ' 件')));
+  if (p) card.append(h('button', { class: 'ask', type: 'button', onclick: () => go({ space: sp.name, task: p.task || null }), 'aria-label': tx('ui.openQuestion') },
+    h('b', null, tx('ui.yourCall')), h('span', { class: 'q' }, p.question), p.more > 0 && h('span', { class: 'more' }, tx('ui.moreQuestions', { n: p.more }))));
   const stats = dots([
-    sp.task_count ? sp.task_count + ' 个未收口' : null, sp.running ? sp.running + ' 件进行中' : null,
-    sp.mismatches ? h('span', { class: 'bad' }, sp.mismatches + ' 处要你看') : null,
-    sp.overdue ? h('span', { class: 'warn' }, sp.overdue + ' 条没人看到') : null,
+    sp.task_count ? tx('ui.openTasks', { n: sp.task_count }) : null, sp.running ? tx('ui.runningTasks', { n: sp.running }) : null,
+    sp.mismatches ? h('span', { class: 'bad' }, tx('ui.needLook', { n: sp.mismatches })) : null,
+    sp.overdue ? h('span', { class: 'warn' }, tx('ui.notSeen', { n: sp.overdue })) : null,
     sp.unreadable ? unreadFlag(sp) : null]);
   if (stats) card.append(h('div', { class: 'cardfoot' }, stats));
   wire(card, () => go({ space: sp.name, task: null }));
@@ -595,59 +601,59 @@ function spaceCard(sp) {
 }
 /* 首页卡片会跟着指针倾斜，浮层放不进卡里，用和简介一样的那个 */
 function unreadFlag(sp) {
-  const text = sp.unreadable + ' 个会话读不到', b = h('button', { class: 'flag', type: 'button', 'aria-label': text, 'aria-expanded': 'false', 'aria-controls': 'intro-pop' }, icon('warn'));
+  const text = tx('ui.sessionsUnreadable', { n: sp.unreadable }), b = h('button', { class: 'flag', type: 'button', 'aria-label': text, 'aria-expanded': 'false', 'aria-controls': 'intro-pop' }, icon('warn'));
   return popWire(b, text);
 }
 function unfiledCard(list, withDigest) {
   const bad = list.some(hasLoud);
   const card = h('article', { class: 'card plain dashed' + (bad ? ' bad' : ''), 'data-unfiled': '1' });
-  card.append(h('div', { class: 'row' }, h('span', { class: 'st unfiled' }), h('h3', { class: 'title' }, '未归类会话')));
+  card.append(h('div', { class: 'row' }, h('span', { class: 'st unfiled' }), h('h3', { class: 'title' }, tx('ui.unfiled'))));
   list.forEach((f) => card.append(h('div', { class: 'sess' }, factLine(f), withDigest && digestNode(f.digest),
-    !withDigest && (f.mismatches || []).filter(isLoud).map((m) => h('div', { class: 'mm' + (m.kind === 'maybe_lost' ? ' soft' : '') }, m.text.replace('会话 ' + f.name + ' ', ''))))));
+    !withDigest && (f.mismatches || []).filter(isLoud).map((m) => h('div', { class: 'mm' + (m.kind === 'maybe_lost' ? ' soft' : '') }, m.text.replace(tx('session.prefix', { name: f.name }), ''))))));
   return card;
 }
 const dsKind = (t) => DS_ICON[t.display_state] || (t.state === 'done' ? 'done' : t.state === 'planned' ? 'planned' : t.state === 'paused' ? 'paused' : 'idle');
 /* 会话正常时什么都不说。答复没送到要摆出来，读不到和失败只进小标志 */
-const lostFact = (f) => f.reply === '可能没收到';
+const lostFact = (f) => f.reply === tx('core.replyLost');
 /* 标题旁的小蓝点：上次打开之后变过 */
-const newDot = () => h('span', { class: 'dot', role: 'img', 'aria-label': '有更新', title: '有更新' });
+const newDot = () => h('span', { class: 'dot', role: 'img', 'aria-label': tx('ui.updated'), title: tx('ui.updated') });
 const toggle = (set, key) => () => { set.has(key) ? set.delete(key) : set.add(key); render(); };
-const waitLabel = (t) => { const w = waitText(t); return w && (/^等/.test(w) || !t.waiting_on ? w : '等 ' + w); };
+const waitLabel = (t) => { const w = waitText(t); return w && (/^(等|wait)/i.test(w) || !t.waiting_on ? w : tx('ui.waitingFor', { what: w })); };
 /* ---------- 在等谁 ---------- */
 const openWaits = (t) => (t.waits || []).filter((w) => !w.done);
 /* 有结果的那句话；没有结果为 ''。还在转圈（接着做了）的不算 */
-const waitResult = (t) => (t.display_state === 'running' ? '' : t.ready ? '前置已收口' : (t.passed || []).join('、'));
+const waitResult = (t) => (t.display_state === 'running' ? '' : t.ready ? tx('ui.ready') : (t.passed || []).join(tx('ui.list')));
 const outside = (t) => ((t.waits_for || []).length && t.waiting_on ? waitText(t) : '');      // 填了前置任务时，waiting_on 是另外的事
 /* 有结果之后还剩什么在等：别的任务、外部的事；文字里认的、认不全时照抄原话 */
 const leftover = (t) => (openWaits(t).length ? outside(t) : (t.waits_for || []).length ? outside(t) : waitLabel(t));
 function whoText(t) {
-  const names = openWaits(t).map((w) => w.title).join('、');
-  const still = names ? '等 ' + [names, outside(t)].filter(Boolean).join('，') : '';
-  if (waitResult(t)) return [waitResult(t), still || leftover(t)].filter(Boolean).join('，');
+  const names = openWaits(t).map((w) => w.title).join(tx('ui.list'));
+  const still = names ? tx('ui.waitingFor', { what: [names, outside(t)].filter(Boolean).join(tx('ui.comma')) }) : '';
+  if (waitResult(t)) return [waitResult(t), still || leftover(t)].filter(Boolean).join(tx('ui.comma'));
   return still || waitLabel(t);
 }
 /* 任务名可点；没有前置任务、也没有结果时返回 null，照旧用短进度 */
 function whoNode(t, spaceName) {
   const result = waitResult(t), list = openWaits(t), other = outside(t);
-  if (!list.length) return result ? h('span', null, [result, leftover(t)].filter(Boolean).join('，')) : null;
-  return h('span', null, result && result + '，', '等 ', list.map((w, i) => [i > 0 && '、', h('button', { class: 'who', type: 'button', 'data-focus': 'who:' + t.key + ':' + w.key, onclick: () => go({ space: spaceName, task: w.key }) }, w.title)]),
-    other && h('span', { class: 'ext' }, '，' + other));
+  if (!list.length) return result ? h('span', null, [result, leftover(t)].filter(Boolean).join(tx('ui.comma'))) : null;
+  return h('span', null, result && result + tx('ui.comma'), tx('ui.waitingPrefix'), list.map((w, i) => [i > 0 && tx('ui.list'), h('button', { class: 'who', type: 'button', 'data-focus': 'who:' + t.key + ':' + w.key, onclick: () => go({ space: spaceName, task: w.key }) }, w.title)]),
+    other && h('span', { class: 'ext' }, tx('ui.comma') + other));
 }
 const recentOf = (t, spaceName) => (mem.recent[spaceName + '\u0001' + t.key] || []).filter((d) => !(t.decisions || []).some((x) => x.id === d.id));
 /* “已处理”回音：一两条直接摆出来，三条起收成一行 */
 function echoNode(key, list) {
-  const line = (d) => h('div', { class: 'donebar', title: d.question }, icon('check'), h('span', null, '已处理' + (d.result ? '：' + d.result : '')));
+  const line = (d) => h('div', { class: 'donebar', title: d.question }, icon('check'), h('span', null, d.result ? tx('ui.handledResult', { result: d.result }) : tx('ui.handled')));
   if (list.length < 3) return list.map(line);
   const open = mem.echoOpen.has(key);
   return [h('button', { class: 'donebar sum', type: 'button', 'aria-expanded': String(open), 'data-focus': 'echo:' + key, onclick: toggle(mem.echoOpen, key) },
-    icon('check'), h('span', null, '已处理 ' + list.length + ' 件'), h('span', { class: 'chev', 'aria-hidden': 'true' })), open && list.map(line)];
+    icon('check'), h('span', null, tx('ui.handledCount', { n: list.length })), h('span', { class: 'chev', 'aria-hidden': 'true' })), open && list.map(line)];
 }
 /* 一件任务上不用他管的情况：卡自己的、会话级的、读不到和失败的会话 */
 function quietNotes(t, shared) {
   const own = t.mismatches || [], out = own.concat(shared).filter((m) => !isLoud(m)).map((m) => h('span', null, m.text));
   if (t.state !== 'done') for (const f of t.facts || []) {
     if (lostFact(f) || !(f.state === 'unreadable' || (f.state === 'failed' && !own.some((m) => m.kind === 'ended')))) continue;
-    out.push(h('span', null, safeUrl(f.link) ? linkOr('会话 ' + f.name, f.link) : '会话 ' + f.name, ' ' + sessText(f)));
+    out.push(h('span', null, safeUrl(f.link) ? linkOr(tx('session.name', { name: f.name }), f.link) : tx('session.name', { name: f.name }), ' ' + sessText(f)));
   }
   return out.map((n) => h('p', { class: 'note' }, n));
 }
@@ -664,15 +670,15 @@ function taskRow(t, spaceName, shared) {
   /* 普通任务行右侧：在等哪件任务（可点）；否则短进度，没写又在等的写“等 X” */
   const stageText = !done && !st.full && (who || (t.stage || '').trim() || waitLabel(t));
   const kind = decs.some((d) => d.status === 'open') ? 'need' : st.card.length || st.lost.length ? 'bad' : dsKind(t);
-  const status = !decs.length && t.status && h('span', null, sr('现状：'), t.status);
-  const next = !decs.length && !done && t.next && h('span', { class: 'nx' }, h('i', { 'aria-hidden': 'true' }, '→ '), sr('下一步：'), t.next);
+  const status = !decs.length && t.status && h('span', null, sr(tx('ui.now')), t.status);
+  const next = !decs.length && !done && t.next && h('span', { class: 'nx' }, h('i', { 'aria-hidden': 'true' }, '→ '), sr(tx('ui.next')), t.next);
   const prs = (t.prs || []).map((u) => { const a = linkOr('PR ' + prNum(u), u, 'chip'); a.setAttribute('data-focus', 'pr:' + t.key + ':' + u); return a; });
   /* 收起的行把这些放进浮层；摊开的行照旧摆着，浮层里只有小标志那几句 */
-  const inside = st.full ? notes : [status && h('p', null, status), next && h('p', null, next), w && h('p', { class: 'tipw' }, sr('在等：'), w),
+  const inside = st.full ? notes : [status && h('p', null, status), next && h('p', null, next), w && h('p', { class: 'tipw' }, sr(tx('ui.waitsOn')), w),
     prs.length > 0 && h('div', { class: 'chips' }, prs), ...notes].filter(Boolean);      // 浮层里照旧列全部链接
   const row = h('div', { class: 'tr' + (done ? ' closed' : '') + (st.full ? '' : ' slim'), 'data-task': t.key });
-  const flag = notes.length > 0 && flagBtn(key, t.title + ' 的会话情况', 'flag:' + t.key);
-  const more = !st.full && inside.length > 0 && h('button', { class: 'peek', type: 'button', 'aria-label': '展开 ' + t.title, 'aria-expanded': String(mem.peek.has(key)),
+  const flag = notes.length > 0 && flagBtn(key, tx('ui.sessionsOf', { title: t.title }), 'flag:' + t.key);
+  const more = !st.full && inside.length > 0 && h('button', { class: 'peek', type: 'button', 'aria-label': tx('ui.expand', { title: t.title }), 'aria-expanded': String(mem.peek.has(key)),
     'data-focus': 'peek:' + t.key, onclick: () => peekToggle(key) }, h('span', { class: 'chev', 'aria-hidden': 'true' }));
   row.append(h('div', { class: 'th' }, st.full || kind !== 'idle' || !w ? stIcon(kind, undefined, !st.full) : stIcon('wait', w, true),
     h('div', { class: 'tm' }, h('h3', null, h('button', { class: 'tt', type: 'button', 'data-focus': 'row:' + t.key, onclick: open }, t.title)),
@@ -680,10 +686,10 @@ function taskRow(t, spaceName, shared) {
       prBadge(t, true),
       blocksNode(t),
       flag,
-      st.full && w && h('span', { class: 'tw' }, sr('在等：'), who || w),
-      stageText && h('span', { class: 'ts' }, sr('短进度：'), stageText)),
+      st.full && w && h('span', { class: 'tw' }, sr(tx('ui.waitsOn')), who || w),
+      stageText && h('span', { class: 'ts' }, sr(tx('ui.stage')), stageText)),
     more));
-  const box = inside.length > 0 && tipNode(key, t.title + (st.full ? ' 的会话情况' : ' 的现状'), inside);
+  const box = inside.length > 0 && tipNode(key, tx(st.full ? 'ui.sessionsOf' : 'ui.statusOf', { title: t.title }), inside);
   if (box) {
     row.append(box);
     if (st.full) { if (flag) { tipWire(flag, key); flag.setAttribute('data-tip-anchor', key); } }
@@ -706,9 +712,9 @@ function rowSig(t, spaceName, shared) {
 }
 /* 组标题：组名，右侧已收口几件；有收起的行才能点 */
 function groupHead(space, g) {
-  const key = space + '\u0001' + g.name, open = mem.closedOpen.has(key), count = g.done > 0 && '已收口 ' + g.done + '/' + g.total;
+  const key = space + '\u0001' + g.name, open = mem.closedOpen.has(key), count = g.done > 0 && tx('ui.doneCount', { done: g.done, total: g.total });
   return h('div', { class: 'gh' }, g.name && h('h2', null, g.name),
-    count && (g.closed.length ? h('button', { class: 'gc', type: 'button', 'aria-expanded': String(open), 'aria-label': (g.name ? g.name + '，' : '') + count,
+    count && (g.closed.length ? h('button', { class: 'gc', type: 'button', 'aria-expanded': String(open), 'aria-label': (g.name ? g.name + tx('ui.comma') : '') + count,
       'data-focus': 'gc:' + g.name, onclick: toggle(mem.closedOpen, key) }, count, h('span', { class: 'chev', 'aria-hidden': 'true' })) : h('span', { class: 'gc' }, count)));
 }
 /* 页面最底下：还没开工和暂停的，一行写清，点开看各自在等什么 */
@@ -719,9 +725,9 @@ function queueNode(space, list, sp) {
     const text = quietNotes(t, sharedOf(sp, t.key)).map((n) => n.textContent).join('\n');
     return text && h('span', { class: 'flag', role: 'img', 'aria-label': text, title: text }, icon('warn'));
   };
-  const box = h('section', { class: 'queue', 'aria-label': '排队中' });
+  const box = h('section', { class: 'queue', 'aria-label': tx('ui.queued') });
   box.append(h('button', { class: 'qsum', type: 'button', 'aria-expanded': String(open), 'data-focus': 'queue', onclick: toggle(mem.queueOpen, space) },
-    h('b', null, '排队中 ' + list.length + '：'), list.map((t, i) => h('span', null, t.title, !open && fresh(t), !open && flag(t), i < list.length - 1 && '；')),
+    h('b', null, tx('ui.queuedCount', { n: list.length })), list.map((t, i) => h('span', null, t.title, !open && fresh(t), !open && flag(t), i < list.length - 1 && tx('ui.semi'))),
     h('span', { class: 'chev', 'aria-hidden': 'true' })));
   if (open) box.append(...list.map((t) => h('button', { class: 'qrow', type: 'button', 'data-task': t.key, 'data-focus': 'q:' + t.key, onclick: () => go({ space, task: t.key }) },
     stIcon(dsKind(t)), h('span', { class: 'qt' }, t.title), prBadge(t), blocksNode(t), fresh(t), flag(t), h('span', { class: 'qw' }, whoText(t) || DS_TEXT[t.display_state] || ''))));
@@ -735,18 +741,18 @@ function waitSummary(list, targets) {
   const n = {};
   for (const t of list) n[targets[t.key]] = (n[targets[t.key]] || 0) + 1;
   for (const k of Object.keys(n)) {       // 任务名长：只有两行以上等同一件才点名，其余合起来说，名字展开看
-    if (k.startsWith('「') && n[k] < 2) { n['别的任务'] = (n['别的任务'] || 0) + n[k]; delete n[k]; }
+    if (k.startsWith(tx('ui.quoteOpen')) && n[k] < 2) { n[tx('ui.otherTask')] = (n[tx('ui.otherTask')] || 0) + n[k]; delete n[k]; }
   }
-  const what = list.length === 1 ? [whoText(list[0])] : Object.keys(n).sort((a, b) => (a === '其他') - (b === '其他') || n[b] - n[a])
-    .map((k) => '等' + (/^[!-~]/.test(k) ? ' ' : '') + k + (n[k] > 1 ? ' ' + n[k] : ''));
-  const bad = [['PR 有冲突', (p) => p.conflict], ['检查没过', (p) => p.ci === 'failed']]
+  const what = list.length === 1 ? [whoText(list[0])] : Object.keys(n).sort((a, b) => (a === tx('core.otherWait')) - (b === tx('core.otherWait')) || n[b] - n[a])
+    .map((k) => tx('ui.waitGroup', { what: (/^[!-~]/.test(k) ? tx('ui.cjkGap') : '') + k }) + (n[k] > 1 ? ' ' + n[k] : ''));
+  const bad = [[tx('ui.prConflict'), (p) => p.conflict], [tx('ui.checksFailed'), (p) => p.ci === 'failed']]
     .map(([label, test]) => [label, list.filter((t) => openPrs(t).some(test)).length]).filter((x) => x[1]);
   return what.concat(bad.map((x) => x.join(' '))).join(' · ');
 }
 function waitsHead(space, group, list, targets) {
   const key = space + '\u0001' + group, open = mem.waitOpen.has(key);
   return h('div', { class: 'waits' }, h('button', { class: 'qsum', type: 'button', 'aria-expanded': String(open), 'data-focus': 'waits:' + group, onclick: toggle(mem.waitOpen, key) },
-    h('b', null, '等待中 ' + list.length + '：'), h('span', null, waitSummary(list, targets)),
+    h('b', null, tx('ui.waitingCount', { n: list.length })), h('span', null, waitSummary(list, targets)),
     !open && list.some((t) => isNew(tkey(space, t.key), t.seq)) && newDot(),
     h('span', { class: 'chev', 'aria-hidden': 'true' })));
 }
@@ -758,7 +764,7 @@ function viewSwitch(sp) {
   if (!sp.graph) return null;       // 服务还是旧版：只有列表
   const tab = (v, label) => h('button', { type: 'button', 'aria-pressed': String((mem.view === 'deps') === (v === 'deps')), 'data-focus': 'view:' + v,
     onclick: () => { mem.view = v; store.set('tb.view', v); render(); } }, label);
-  return h('div', { class: 'views', role: 'group', 'aria-label': '看法' }, tab('list', '列表'), tab('deps', '依赖'));
+  return h('div', { class: 'views', role: 'group', 'aria-label': tx('ui.view') }, tab('list', tx('ui.viewList')), tab('deps', tx('ui.deps')));
 }
 function depNode(t, space, shared, G) {
   const st = rowState(t, shared), asking = (t.decisions || []).some((d) => d.status === 'open'), held = G.held[t.key];
@@ -769,20 +775,20 @@ function depNode(t, space, shared, G) {
   const more = [waitResult(t), outside(t)].filter(Boolean);      // 板外的事画不出线，不能跟着任务名一起被截掉
   let side;
   if (!before.length) side = whoNode(t, space) || (t.stage || '').trim() || waitLabel(t);
-  else if (!WIDE.matches) side = h('span', null, '等 ', before.map((p, i) => [i > 0 && '、', name(p)]), more.map((x) => h('span', { class: 'ext' }, '，' + x)));
+  else if (!WIDE.matches) side = h('span', null, tx('ui.waitingPrefix'), before.map((p, i) => [i > 0 && tx('ui.list'), name(p)]), more.map((x) => h('span', { class: 'ext' }, tx('ui.comma') + x)));
   const short = before.length && WIDE.matches ? [      // 有连线时只占一行；全部名字在任务详情里
-    h('div', { class: 'nr one', title: '等 ' + before.map((p) => titles.get(p)).join('、') }, h('span', null, '等'), name(before[0]),
-      before.length > 1 && h('button', { class: 'who n', type: 'button', 'data-focus': 'more:' + t.key, 'aria-label': '共等 ' + before.length + ' 件，打开「' + t.title + '」看全部', onclick: () => go({ space, task: t.key }) }, '等 ' + before.length + ' 件')),
-    more.length > 0 && h('div', { class: 'nr ext' }, more.join('，'))] : null;
+    h('div', { class: 'nr one', title: tx('ui.waitingFor', { what: before.map((p) => titles.get(p)).join(tx('ui.list')) }) }, h('span', null, tx('ui.waitingPrefix').trim()), name(before[0]),
+      before.length > 1 && h('span', { class: 'gap' }, tx('ui.ellipsis')), before.length > 1 && h('button', { class: 'who n', type: 'button', 'data-focus': 'more:' + t.key, 'aria-label': tx('ui.seeAllWaits', { n: before.length, title: t.title }), onclick: () => go({ space, task: t.key }) }, tx('ui.moreWaits', { n: before.length, more: before.length - 1 }))),
+    more.length > 0 && h('div', { class: 'nr ext' }, more.join(tx('ui.comma')))] : null;
   return h('div', { class: 'node' + (held || t.state === 'paused' ? ' held' : ''), 'data-node': t.key, tabindex: '0', role: 'group', 'aria-label': t.title, 'data-focus': 'node:' + t.key },
     h('div', { class: 'nh' }, stIcon(kind), h('button', { class: 'tt', type: 'button', 'data-focus': 'row:' + t.key, onclick: () => go({ space, task: t.key }) }, t.title),
       isNew(tkey(space, t.key), t.seq) && newDot()),
     h('div', { class: 'nm' }, h('span', { class: 'lk' }), t.group && h('span', { class: 'ntag' }, t.group), prBadge(t, true), blocksNode(t),
-      asking && h('span', { class: 'ntag need' }, '要你定'),
-      t.state === 'paused' && h('span', { class: 'ntag strong' }, '已搁置'), t.state === 'planned' && h('span', { class: 'ntag' }, '未开工'),
-      held && h('span', { class: 'ntag strong' }, '上游搁置：' + held.join('、')),
-      G.loops.includes(t.key) && h('span', { class: 'ntag bad' }, '互相等'),
-      (t.unknown || []).length > 0 && h('span', { class: 'ntag bad' }, '认不出在等哪件')),
+      asking && h('span', { class: 'ntag need' }, tx('ui.yourCall')),
+      t.state === 'paused' && h('span', { class: 'ntag strong' }, tx('ui.onHold')), t.state === 'planned' && h('span', { class: 'ntag' }, tx('state.planned')),
+      held && h('span', { class: 'ntag strong' }, tx('ui.heldBy', { what: held.join(tx('ui.list')) })),
+      G.loops.includes(t.key) && h('span', { class: 'ntag bad' }, tx('ui.loop')),
+      (t.unknown || []).length > 0 && h('span', { class: 'ntag bad' }, tx('ui.unknownWait'))),
     side && h('div', { class: 'nr' }, side), short,
     st.late.map((m) => h('div', { class: 'late' }, h('p', { class: 'say' }, m.text), stateNodes(m))),
     st.lost.map(factLine), mmNode(st.card));
@@ -812,7 +818,7 @@ function paintDeps() {
     const rel = !k ? '' : x === k ? 'sel' : direct(x, k) ? 'pre' : direct(k, x) ? 'next' : up.has(x) ? 'up' : down.has(x) ? 'down' : 'dim';
     n.dataset.rel = rel;
     n.setAttribute('aria-current', String(x === mem.sel));
-    n.querySelector('.lk').textContent = { pre: '前置', up: '上游', next: '后续', down: '下游' }[rel] || '';
+    n.querySelector('.lk').textContent = named('rel')[rel] || '';
   }
   for (const path of root.querySelectorAll('path[data-from]')) {
     const { from, to } = path.dataset;
@@ -844,11 +850,12 @@ function depEnds() {
   const root = document.querySelector('.dep'), G = graphNow();
   if (!root || !G) return;
   const b = root.querySelector('.dep-board'), left = b.scrollLeft > 1, right = b.scrollWidth - b.clientWidth - b.scrollLeft > 1;
+  for (const row of root.querySelectorAll('.nr.one')) { const b1 = row.querySelector('.who'); row.classList.toggle('cut', b1.scrollWidth > b1.clientWidth); }
   root.querySelector('.dep-frame').classList.toggle('more-left', left);
   root.querySelector('.dep-frame').classList.toggle('more-right', right);
-  const steps = G.columns.length ? '最长 ' + G.columns.length + ' 步' : '还没有任务之间的依赖';
-  root.querySelector('.dep-hint').textContent = left || right ? steps + ' · ' + (right ? '向右滚动看后面' : '向左滚动看前面') : '';
-  root.querySelector('.dep-foot').textContent = [!(left || right) && steps, G.done && '已收口 ' + G.done + ' 件不画'].filter(Boolean).join(' · ');
+  const steps = G.columns.length ? tx('ui.longest', { n: G.columns.length }) : tx('ui.noDeps');
+  root.querySelector('.dep-hint').textContent = left || right ? steps + ' · ' + (right ? tx('ui.scrollRight') : tx('ui.scrollLeft')) : '';
+  root.querySelector('.dep-foot').textContent = [!(left || right) && steps, G.done && tx('ui.doneHidden', { n: G.done })].filter(Boolean).join(' · ');
 }
 /* 容器只建一次，换卡不换容器：横向滚动和选中都留着 */
 function depShell() {
@@ -857,7 +864,7 @@ function depShell() {
   board.addEventListener('scroll', depEnds, { passive: true });
   const sized = new ResizeObserver(depEnds);      // 窗口缩放、字体到位、详情关掉后滚动条回来，都只看图的尺寸
   sized.observe(board); sized.observe(board.lastElementChild);
-  const root = h('section', { class: 'dep', 'aria-label': '依赖' }, h('p', { class: 'dep-hint' }), h('div', { class: 'dep-frame' }, board), h('p', { class: 'dep-foot' }), h('div', { class: 'dep-rest' }));
+  const root = h('section', { class: 'dep', 'aria-label': tx('ui.deps') }, h('p', { class: 'dep-hint' }), h('div', { class: 'dep-frame' }, board), h('p', { class: 'dep-foot' }), h('div', { class: 'dep-rest' }));
   const nodeOf = (e) => e.target.closest('.node');
   const hover = (k) => { if (k !== mem.hov) { mem.hov = k; paintDeps(); } };
   root.addEventListener('click', (e) => {
@@ -890,7 +897,7 @@ function renderDeps(space, sp) {
   mount(cols, G.columns.map((col, i) => ({ key: 'c' + i, sig: 'col', build: () => h('div', { class: 'dep-col' }) })));
   G.columns.forEach((col, i) => {
     const kindOf = (k) => (i > 0 ? 'step' : byKey.get(k).state === 'paused' ? 'paused' : G.loops.includes(k) ? 'loop' : G.outside.includes(k) ? 'out' : 'ready');
-    const items = [['ready', '能推进'], ['out', '卡在外部'], ['paused', '搁置'], ['loop', '互相等'], ['step', '第 ' + (i + 1) + ' 步']].flatMap(([kind, text]) => {
+    const items = [['ready', tx('ui.colReady')], ['out', tx('ui.colOutside')], ['paused', tx('ui.colHeld')], ['loop', tx('ui.loop')], ['step', tx('ui.step', { n: i + 1 })]].flatMap(([kind, text]) => {
       const keys = col.filter((k) => kindOf(k) === kind);
       return keys.length ? [head('h-' + kind, text, keys.length), ...keys.map(node)] : [];
     });
@@ -903,7 +910,7 @@ function renderDeps(space, sp) {
   mount(rest, [urgent.length && grid('u'), calm.length && { key: 'f', sig: JSON.stringify([open, calm.map((t) => [t.title, isNew(tkey(space, t.key), t.seq)])]),
     build: () => h('div', { class: 'queue dep-lone' }, h('button', { class: 'qsum', type: 'button', 'aria-expanded': String(open), 'data-focus': 'lone',
       onclick: () => { if (open) { mem.sel = null; mem.loneOpen.delete(space); } else mem.loneOpen.add(space); render(); } },
-      h('b', null, '没有依赖 ' + calm.length + ' 件：'), calm.map((t, i) => h('span', null, t.title, i < calm.length - 1 && '；')), h('span', { class: 'chev', 'aria-hidden': 'true' }))) },
+      h('b', null, tx('ui.lone', { n: calm.length })), calm.map((t, i) => h('span', null, t.title, i < calm.length - 1 && tx('ui.semi'))), h('span', { class: 'chev', 'aria-hidden': 'true' }))) },
     open && calm.length && grid('c')].filter(Boolean));
   for (const [key, list] of [['u', urgent], ['c', calm]]) { const e = rest.querySelector(':scope > [data-key="' + key + '"]'); if (e) mount(e, list.map((t) => node(t.key))); }
   if (focused && !root.contains(document.activeElement)) {      // 原来那个按钮没了（写法换了、前置少了）：落在这张卡上
@@ -967,14 +974,14 @@ function banner() {
   const b = $('#banner');
   if (!S.fail) { b.textContent = ''; return; }
   b.textContent = S.fail.status === 0 || !S.fail.status
-    ? (S.spaces ? '连不上服务。下面是 ' + fmtTime(S.at) + ' 读取的旧数据。' : '连不上服务。')
-    : '服务出错：' + S.fail.msg + (S.spaces ? '。下面是 ' + fmtTime(S.at) + ' 读取的旧数据。' : '');
+    ? (S.spaces ? tx('ui.offlineStale', { time: fmtTime(S.at) }) : tx('ui.offlineDot'))
+    : tx('ui.serverError', { msg: S.fail.msg }) + (S.spaces ? tx('ui.staleTail', { time: fmtTime(S.at) }) : '');
 }
 /* 刷新带来新的“要你定”，而他正在输入或刚碰过：顶部出一条，点了再重排 */
 function renderNewBar(n, onclick) {
   const box = $('#newbar'), sig = String(n);
   if (box.dataset.sig === sig) return; box.dataset.sig = sig;
-  box.replaceChildren(...(n ? [h('button', { class: 'newbar', type: 'button', onclick }, h('span', null, '有 ' + n + ' 件新的要你定 · 看一下'), h('span', { 'aria-hidden': 'true' }, '›'))] : []));
+  box.replaceChildren(...(n ? [h('button', { class: 'newbar', type: 'button', onclick }, h('span', null, tx('ui.newDecisions', { n })), h('span', { 'aria-hidden': 'true' }, '›'))] : []));
 }
 /* 空间页的版面。和 layout 一样：刚碰过或正在输入时，组和行都不挪，新来的排在后面。
  * moved 是冻结期间新冒出来、还没排到该在的位置的“要你定”。 */
@@ -1005,7 +1012,7 @@ function renderHome() {
   const idle = isIdle();
   if (idle) mem.freshHome.clear();
   const all = S.spaces.unassigned || [], lost = all.filter(hasLoud), calm = all.filter((f) => !hasLoud(f));
-  mount($('#head'), [{ key: 'h', sig: JSON.stringify([calm.map(sessionSig), mem.peek.has('home'), minute()]), build: () => headNode('home', [h('h1', null, '空间')], sessionNotes(calm)) }]);
+  mount($('#head'), [{ key: 'h', sig: JSON.stringify([calm.map(sessionSig), mem.peek.has('home'), minute()]), build: () => headNode('home', [h('h1', null, tx('ui.spaces'))], sessionNotes(calm)) }]);
   const spaces = S.spaces.spaces;
   const items = spaces.map((sp) => ({ key: 's:' + sp.name, sig: JSON.stringify([sp, isNew('s:' + sp.name, sp.seq)]), build: () => spaceCard(sp) }));
   if (lost.length) {   // 未归类会话排在有待定的空间之后、普通空间之前
@@ -1016,7 +1023,7 @@ function renderHome() {
   mount($('#grid2'), []); mount($('#sm'), []); mount($('#more'), []); mount($('#foot'), []); mount($('#queue'), []);
   const n = [...mem.freshHome].filter((x) => spaces.some((s) => s.name === x)).length;
   renderNewBar(n, showNew);
-  if (!items.length) mount($('#more'), [{ key: 'e', sig: 'e', build: () => h('p', { class: 'empty' }, '还没有空间') }]);
+  if (!items.length) mount($('#more'), [{ key: 'e', sig: 'e', build: () => h('p', { class: 'empty' }, tx('ui.noSpaces')) }]);
 }
 /* 没挂到任务的会话：有要他出面的才出卡，其余收进标题旁的小标志 */
 const sessionSig = (f) => [f.name, f.link, sessText(f), f.reply, f.mismatches, f.digest];
@@ -1025,9 +1032,9 @@ const sessionNotes = (list) => list.map((f) => h('div', { class: 'sess' }, factL
 function headNode(key, title, notes, back, ...rest) {
   let tipBox = null;
   if (notes.length) {
-    const flag = flagBtn(key, '会话情况', 'flag:' + key);
+    const flag = flagBtn(key, tx('ui.sessionsTitle'), 'flag:' + key);
     flag.setAttribute('data-tip-anchor', key); tipWire(flag, key);
-    title = h('div', { class: 'htitle' }, title, flag); tipBox = tipNode(key, '会话情况', notes);
+    title = h('div', { class: 'htitle' }, title, flag); tipBox = tipNode(key, tx('ui.sessionsTitle'), notes);
   }
   if (!back) return h('header', { class: 'head' }, title, tipBox);
   return h('header', { class: 'head sp' }, h('div', { class: 'hmain' }, back, title), tipBox, rest);
@@ -1041,19 +1048,19 @@ function renderSpace(r) {
   const name = r.space, sp = S.space[name], entry = S.spaces.spaces.find((x) => x.name === name);
   if (!sp) {
     for (const id of ['#sm', '#grid', '#grid2', '#foot', '#queue', '#more']) mount($(id), []);
-    if (S.missing['s:' + name]) mount($('#head'), [{ key: 'h0', sig: 'x', build: () => h('header', { class: 'head' }, h('button', { class: 'crumb', type: 'button', onclick: up }, icon('back'), '全部空间'), h('p', { class: 'empty' }, '没有这个空间')) }]);
+    if (S.missing['s:' + name]) mount($('#head'), [{ key: 'h0', sig: 'x', build: () => h('header', { class: 'head' }, h('button', { class: 'crumb', type: 'button', onclick: up }, icon('back'), tx('ui.allSpaces')), h('p', { class: 'empty' }, tx('ui.noSuchSpace'))) }]);
     renderNewBar(0); return;
   }
   markSeen('s:' + name, sp.seq);
   const idle = isIdle();
   const stats = [];      // 几件要你定不在这里说：下面的黄色区已经说了
-  if (entry && entry.mismatches) stats.push(h('span', { class: 'bad' }, entry.mismatches + ' 处要你看'));
+  if (entry && entry.mismatches) stats.push(h('span', { class: 'bad' }, tx('ui.needLook', { n: entry.mismatches })));
   const unbound = sp.unassigned || [], calm = unbound.filter((f) => !hasLoud(f)), known = new Set(unbound.map((f) => f.name));
   const orphan = (sp.session_mismatches || []).filter((m) => !isLoud(m) && !(m.tasks || []).length && !known.has(m.session));
   const hk = 's:' + name;
   mount($('#head'), [{ key: 'h:' + name, sig: JSON.stringify([sp.name, sp.intro, sp.summary, stats.map((n) => n.textContent), calm.map(sessionSig), orphan, mem.peek.has(hk), minute(), !!sp.graph, mem.view]), build: () => headNode(hk,
     [h('h1', null, sp.name, infoBtn(sp))], sessionNotes(calm).concat(orphan.map((m) => h('p', { class: 'note' }, m.text))),
-    h('button', { class: 'back', type: 'button', title: '全部空间', 'aria-label': '全部空间', 'data-focus': 'back', onclick: up }, icon('back')),
+    h('button', { class: 'back', type: 'button', title: tx('ui.allSpaces'), 'aria-label': tx('ui.allSpaces'), 'data-focus': 'back', onclick: up }, icon('back')),
     viewSwitch(sp), (sp.summary || stats.length > 0) && h('div', { class: 'hsub' }, sp.summary && h('p', null, sp.summary), stats.length > 0 && h('div', { class: 'corner' }, dots(stats)))) }]);
   const sm = (sp.session_mismatches || []).filter(isLoud);
   mount($('#sm'), sm.length ? [{ key: 'sm', sig: JSON.stringify(sm), build: () => smNode(name, sm) }] : []);
@@ -1090,7 +1097,7 @@ function renderSpace(r) {
   mount($('#queue'), queued.length ? [{ key: 'q', sig: JSON.stringify([queued, mem.queueOpen.has(name), queued.map((t) => [isNew(tkey(name, t.key), t.seq), sharedOf(sp, t.key)])]),
     build: () => queueNode(name, queued, sp) }] : []);
   const dk = 'space:' + name, msgs = sp.loose_messages || [];
-  mount($('#foot'), [{ key: 'sm:' + name, sig: JSON.stringify([msgs, uiSig('m:' + dk)]), build: () => h('section', { class: 'inpage' }, msgBox(msgs, name, null, dk, '留言给这个空间')) }]);
+  mount($('#foot'), [{ key: 'sm:' + name, sig: JSON.stringify([msgs, uiSig('m:' + dk)]), build: () => h('section', { class: 'inpage' }, msgBox(msgs, name, null, dk, tx('ui.messageSpace'))) }]);
   renderNewBar(L.moved.length, showNew);
 }
 /* line：单行起步，点开或写了字才变高 */
@@ -1101,9 +1108,9 @@ function msgBox(msgs, space, task, dk, line) {
     return h('div', { class: 'msg ' + (me ? 'me' : 'agent') }, h('div', { class: 'b' }, m.text),
       me ? stateNodes(m) : h('div', { class: 'm' }, dots([m.by, fmtTime(m.at)])));
   }));
-  const ta = h('textarea', { 'data-focus': 'msg:' + dk, 'aria-label': '留言', maxlength: '2000', placeholder: line || null });
+  const ta = h('textarea', { 'data-focus': 'msg:' + dk, 'aria-label': tx('ui.message'), maxlength: '2000', placeholder: line || null });
   ta.value = mem.drafts[dk] || '';
-  const btn = h('button', { class: 'btn', type: 'button', disabled: busy || !ta.value.trim(), onclick: () => sendMessage(space, task, dk) }, failed ? '重试发送' : '发送');
+  const btn = h('button', { class: 'btn', type: 'button', disabled: busy || !ta.value.trim(), onclick: () => sendMessage(space, task, dk) }, failed ? tx('ui.sendRetry') : tx('ui.send'));
   ta.addEventListener('input', () => { mem.drafts[dk] = ta.value; btn.disabled = !ta.value.trim() || !!mem.busy[key]; });
   ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.isComposing && ta.value.trim()) sendMessage(space, task, dk); });
   const box = h('div', { class: 'msgbox' + (line ? ' line' : '') }, ta, errNode(key, true), h('div', { class: 'rowbtn' }, btn));
@@ -1114,9 +1121,9 @@ function msgBox(msgs, space, task, dk, line) {
 
 /* ---------- 任务详情 ---------- */
 /* 多出来的 rest 条收在按钮后面；括号里是剩余条数（接口的变化只给最近 50 条，不说“全部”） */
-function moreBtn(set, key, focus, rest, label, text = label + '（' + rest + '）') {
+function moreBtn(set, key, focus, rest, label, text = tx('ui.countMore', { label, n: rest })) {
   const open = set.has(key);
-  return rest > 0 && h('button', { class: 'linkbtn', type: 'button', 'data-focus': focus, 'aria-expanded': String(open), onclick: toggle(set, key) }, open ? '收起' : text);
+  return rest > 0 && h('button', { class: 'linkbtn', type: 'button', 'data-focus': focus, 'aria-expanded': String(open), onclick: toggle(set, key) }, open ? tx('ui.collapse') : text);
 }
 /* PR 变化只留合入、关闭、CI 失败、CI 通过。old、new 是后端写的固定值“状态 CI”（core.py 的 report_prs）；
  * 状态取值见 wording.py 的 PR_READ，CI 的各种原词见 wording.py 的 CI 表 */
@@ -1134,9 +1141,9 @@ function drawerSig(r, d) {
 function buildDrawer(r, t) {
   const root = h('div', null);
   const spaceName = r.space;
-  root.append(h('div', { class: 'dh' }, h('button', { class: 'crumb', type: 'button', onclick: up }, icon('back'), '返回'),
-    h('span', { class: 'where', 'data-space': spaceName, 'data-title': t ? t.title : '' }, spaceName), h('button', { class: 'x', type: 'button', 'aria-label': '关闭', onclick: up }, icon('x'))));
-  if (S.fail) root.append(h('div', { class: 'dbanner' }, S.fail.status ? '服务出错：' + S.fail.msg : '连不上服务。下面是 ' + fmtTime(S.at) + ' 读取的旧数据。'));
+  root.append(h('div', { class: 'dh' }, h('button', { class: 'crumb', type: 'button', onclick: up }, icon('back'), tx('ui.back')),
+    h('span', { class: 'where', 'data-space': spaceName, 'data-title': t ? t.title : '' }, spaceName), h('button', { class: 'x', type: 'button', 'aria-label': tx('ui.close'), onclick: up }, icon('x'))));
+  if (S.fail) root.append(h('div', { class: 'dbanner' }, S.fail.status ? tx('ui.serverError', { msg: S.fail.msg }) : tx('ui.offlineStale', { time: fmtTime(S.at) })));
   if (!t) return root;
   root.append(h('h2', null, t.title));
   const ds = t.display_state;
@@ -1151,20 +1158,20 @@ function buildDrawer(r, t) {
   if (live.length) root.append(h('div', { class: 'stack' }, live.map((d) => decBlock(d, 'detail'))));
   const wait = whoNode(t, r.space) || waitText(t), mark = (c) => h('i', { 'aria-hidden': 'true' }, c);
   if (t.status || t.next || wait) root.append(h('div', { class: 'now' },
-    t.status && h('p', { class: 'ns' }, sr('现状：'), t.status),
-    t.next && h('p', { class: 'nn' }, mark('→'), sr('下一步：'), h('span', null, t.next)),
-    wait && h('p', { class: 'nw' }, h('i', { 'aria-hidden': 'true' }, icon('hourglass')), sr('在等：'), h('span', null, wait))));
+    t.status && h('p', { class: 'ns' }, sr(tx('ui.now')), t.status),
+    t.next && h('p', { class: 'nn' }, mark('→'), sr(tx('ui.next')), h('span', null, t.next)),
+    wait && h('p', { class: 'nw' }, h('i', { 'aria-hidden': 'true' }, icon('hourglass')), sr(tx('ui.waitsOn')), h('span', null, wait))));
   const rel = (t.related_tasks || []).filter((o) => !openWaits(t).some((w) => w.key === o.key));      // “在等”里点过名的不重复
   /* 点名的 PR 合了、任务还没收口的前置：“在等”不列，依赖图上还画着线，这里要点得到 */
   for (const w of t.waits || []) if (w.done && !rel.some((o) => o.key === w.key) && ((S.space[r.space] || {}).tasks || []).some((x) => x.key === w.key && x.state !== 'done')) rel.push(w);
-  sec('关联任务', rel.length > 0 && h('div', { class: 'rel' }, rel.map((o) => h('button', { type: 'button', onclick: () => go({ space: r.space, task: o.key }) }, o.title))));
+  sec(tx('ui.related'), rel.length > 0 && h('div', { class: 'rel' }, rel.map((o) => h('button', { type: 'button', onclick: () => go({ space: r.space, task: o.key }) }, o.title))));
   const mk = r.space + '/' + r.task;
   const allDone = mem.moreDone.has(mk);
-  sec('拍过的板', doneList.length > 0 && h('div', null, h('div', { class: 'stack', style: 'margin-top:0' }, (allDone ? doneList : doneList.slice(0, 1)).map((d) => decBlock(d, 'detail'))),
-    moreBtn(mem.moreDone, mk, 'done-more', doneList.length - 1, '更早的拍板', '更早的拍板 ' + (doneList.length - 1))));
+  sec(tx('ui.pastDecisions'), doneList.length > 0 && h('div', null, h('div', { class: 'stack', style: 'margin-top:0' }, (allDone ? doneList : doneList.slice(0, 1)).map((d) => decBlock(d, 'detail'))),
+    moreBtn(mem.moreDone, mk, 'done-more', doneList.length - 1, tx('ui.earlier'), tx('ui.earlierCount', { n: doneList.length - 1 }))));
   const facts = t.facts || [], prs = t.pr_facts || [], mm = t.mismatches || [];
   if (facts.length || prs.length || mm.length) {
-    root.append(h('span', { class: 'lab2' }, facts.length && prs.length ? '会话与 PR' : prs.length && !facts.length && !mm.length ? 'PR' : '会话'));
+    root.append(h('span', { class: 'lab2' }, facts.length && prs.length ? tx('ui.sessionsPrs') : prs.length && !facts.length && !mm.length ? 'PR' : tx('ui.sessions')));
     facts.forEach((f) => root.append(h('div', { class: 'fact' }, sessRow(f), f.question && h('div', { class: 'qq' }, f.question), f.detail && h('div', null, f.detail), sessDigest(f))));
     prs.forEach((p) => root.append(h('div', { class: 'fact' }, prRow(p), p.title && h('div', null, p.title))));
     if (mm.length) root.append(h('div', { class: 'fact' + (mm.some(isLoud) ? ' bad' : '') }, mm.map((m) => h('div', { class: 'mm' + (m.kind === 'maybe_lost' ? ' soft' : '') }, mmText(m)))));
@@ -1173,12 +1180,12 @@ function buildDrawer(r, t) {
   const ch = (t.changes || []).filter((c) => c.text && ((c.kind === 'pr' && prNews(c)) || c.kind === 'message' ||
     (c.kind === 'task' && ['created', 'state', 'stage', 'status', 'waiting_on', 'waits_for'].includes(c.field) && !(c.field === 'status' && c.new === t.status))));
   const more = mem.moreChanges.has(mk);
-  sec('关键变化', ch.length > 0 && h('div', null, h('ul', { class: 'tl' }, (more ? ch : ch.slice(0, 3)).map((c) =>
+  sec(tx('ui.changes'), ch.length > 0 && h('div', null, h('ul', { class: 'tl' }, (more ? ch : ch.slice(0, 3)).map((c) =>
     h('li', null, h('span', { class: 't' }, fmtTime(c.at)), h('span', null, c.text)))),
-    moreBtn(mem.moreChanges, mk, 'changes', ch.length - 3, '展开更多变化')));
+    moreBtn(mem.moreChanges, mk, 'changes', ch.length - 3, tx('ui.moreChanges'))));
   const msgs = t.messages || [], mkey = 'm:' + mk;
   root.append(h('div', { class: 'msgsec', 'data-sig': JSON.stringify([msgs, uiSig(mkey), msgs.map((m) => mem.copied[m.id] ? 1 : 0), new Date(nowSec() * 1000).toDateString()]) },
-    h('span', { class: 'lab2' }, '留言'), msgBox(msgs, r.space, r.task, mk)));
+    h('span', { class: 'lab2' }, tx('ui.message')), msgBox(msgs, r.space, r.task, mk)));
   return root;
 }
 function updWhere() {
@@ -1215,6 +1222,7 @@ function closeDrawer() {
 }
 
 function render() {
+  if (!TX['ui.title']) return;      // 词条还没到
   /* 按住鼠标、或输入法正在组字时先不画。组字的框丢了焦点就不算数：compositionend 没来也不会卡住 */
   if (mem.down || (mem.composing && document.activeElement === mem.composing)) { mem.dirty = true; return; }
   banner();
@@ -1230,7 +1238,7 @@ function render() {
   renderSettings(false);
   if (r.task && S.spaces) renderDrawer(r); else closeDrawer();
   fitOptions();
-  document.title = (r.space ? r.space + ' · ' : '') + '任务总览';
+  document.title = (r.space ? r.space + ' · ' : '') + tx('ui.title');
   if (pop.btn && !document.contains(pop.btn)) popHide();
   tipPlace();
   if (mem.scrollErr) { const e = document.querySelector('[data-err="' + mem.scrollErr + '"]'); mem.scrollErr = null; if (e) { const b = e.parentElement && e.parentElement.querySelector('.rowbtn .btn'); (b || e).scrollIntoView({ block: 'nearest' }); } }
@@ -1286,8 +1294,22 @@ function startPoll() { stopPoll(); poll = setInterval(refresh, POLL_MS); }
 function stopPoll() { if (poll) clearInterval(poll); poll = null; }
 document.addEventListener('visibilitychange', () => { if (document.hidden) { stopPoll(); saveCursor(); saveDrafts(); } else { refresh(); startPoll(); } });
 if (location.protocol === 'file:') {
-  $('#head').replaceChildren(h('p', { class: 'empty' }, '要通过任务板服务打开，不能双击这个文件。'));
+  // 这时没有服务可问，两种语言都写上
+  $('#head').replaceChildren(h('p', { class: 'empty' }, 'Open this through the Heimdl server. 要通过任务板服务打开，不能双击这个文件。'));
 } else {
   if (!history.state) history.replaceState({ d: 0 }, '');
+  boot();
+}
+async function boot() {
+  for (;;) {
+    try {
+      const got = await (await fetch('/api/texts', { cache: 'no-store' })).json();
+      TX = got.texts; document.documentElement.lang = got.lang === 'zh' ? 'zh-CN' : 'en';
+      break;
+    } catch { await new Promise((ok) => setTimeout(ok, 2000)); }
+  }
+  $('#brand').textContent = document.title = tx('ui.title');
+  $('#gear').setAttribute('aria-label', tx('ui.digestSettings')); $('#setp').setAttribute('aria-label', tx('ui.digestSettings'));
+  $('#drawer').setAttribute('aria-label', tx('ui.taskDetails'));
   render(); refresh(); if (!document.hidden) startPoll();
 }

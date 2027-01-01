@@ -9,7 +9,9 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import texts  # noqa: E402
 from client import DEFAULT_URL, BoardError, call  # noqa: E402
+from texts import t  # noqa: E402
 
 BAD = {"FAILURE", "ERROR", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"}     # 真的失败
 NOT_RUN = {"CANCELLED", "STALE"}
@@ -34,12 +36,12 @@ def ci_of(checks: list) -> str:
 def read(url: str, gh: str = "gh") -> dict:
     try:
         if not url.startswith("https://"):
-            raise ValueError("不是 https 链接")
+            raise ValueError(t("adapter.notHttps"))
         done = subprocess.run([gh, "pr", "view", url, "--json",
                                "state,isDraft,title,statusCheckRollup,mergeable,reviewDecision"],
                               capture_output=True, encoding="utf-8", timeout=30)
         if done.returncode:
-            raise ValueError(done.stderr.strip() or f"gh 退出码 {done.returncode}")
+            raise ValueError(done.stderr.strip() or t("adapter.ghExit", code=done.returncode))
         data = json.loads(done.stdout)
         state = "draft" if data.get("isDraft") and data["state"] == "OPEN" else data["state"].lower()
         return {"url": url, "state": state, "ci": ci_of(data.get("statusCheckRollup") or []),
@@ -47,7 +49,7 @@ def read(url: str, gh: str = "gh") -> dict:
                 # mergeable 为 UNKNOWN 是 GitHub 还没算完，不当冲突
                 "review": (data.get("reviewDecision") or "").lower(), "mergeable": (data.get("mergeable") or "").lower()}
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as exc:
-        return {"url": url, "state": "unreadable", "error": f"读不到：{exc}"[:300]}
+        return {"url": url, "state": "unreadable", "error": t("adapter.cannotRead", why=exc)[:300]}
 
 
 def main(argv=None) -> int:
@@ -55,7 +57,9 @@ def main(argv=None) -> int:
     parser.add_argument("--url", default=DEFAULT_URL)
     parser.add_argument("--gh", default="gh")
     parser.add_argument("--watch", type=float, default=0, metavar="秒", help="每隔多少秒再读一次（核心 30 分钟视为过期）")
+    parser.add_argument("--lang", choices=texts.LANGS, help="报到页面上的话用什么语言，默认 en")
     args = parser.parse_args(argv)
+    texts.DEFAULT_LANG = args.lang or texts.DEFAULT_LANG
     sys.stdout.reconfigure(encoding="utf-8")
     sys.stderr.reconfigure(encoding="utf-8")
     next_round = 0.0

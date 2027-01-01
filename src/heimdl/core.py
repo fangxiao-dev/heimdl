@@ -1,6 +1,8 @@
 """任务板核心：数据、规则、排序、“对不上”、变化记录。不认识任何宿主。"""
 from __future__ import annotations
 
+import functools
+
 import json
 import re
 import sqlite3
@@ -9,6 +11,7 @@ from collections import Counter
 from contextlib import contextmanager
 from pathlib import Path
 
+import texts
 from wording import PR_READ, clip, say
 
 DEFAULT_USER = "user"           # 拍板的人；他写的答复和留言才需要 agent 取。名字可配，见 Store
@@ -49,8 +52,6 @@ NOTABLE = ("by<>? AND ((kind='task' AND field IN ('created','status','next','wai
            " OR (kind='space' AND field IN ('created','summary'))"
            " OR (kind='decision' AND field IN ('asked','processed'))"
            " OR (kind='message' AND field IN ('written','processed')))")
-STATUS_TEXT = {"open": "等他定", "saved": "已保存", "seen": "agent 已看到",
-               "processed": "已处理", "withdrawn": "已撤回", "note": "留言"}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS spaces (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, intro TEXT NOT NULL,
@@ -126,20 +127,20 @@ def open_waits(card) -> list[str]:
     return [w["title"] for w in card["waits"] if not w["done"]]
 
 
-def wait_target(card) -> str:
+def wait_target(card, t) -> str:
     """收起行上的分组名：在等哪件任务、哪个 PR、谁。短进度比 waiting_on 短而准，先看它；认不出归“其他”。"""
     titles = open_waits(card)
     if titles:
-        return f"「{titles[0]}」" + (f"等 {len(titles)} 件" if len(titles) > 1 else "")
+        return t("core.waitTasks" if len(titles) > 1 else "core.waitTask", title=titles[0], n=len(titles), more=len(titles) - 1)
     texts = (card["stage"] if WAIT_STAGE.match(card["stage"]) else "", card["waiting_on"])
     number = re.search(r"#\d+", " ".join(texts))
     if number:
         return number[0]
     for text in texts:
-        for word, name in (("owner", "owner"), ("上游", "上游"), ("正式版", "上游"), ("检查", "检查"), ("CI", "检查")):
+        for word, name in (("owner", ""), ("上游", "core.upstream"), ("正式版", "core.upstream"), ("检查", "core.checks"), ("CI", "core.checks")):
             if word in text:
-                return name
-    return "其他"
+                return t(name) if name else word
+    return t("core.otherWait")
 
 
 def user_of(db) -> str:
@@ -180,7 +181,7 @@ def norm_dir(path: str) -> str:
 
 
 class Store:
-    def __init__(self, path, now=time.time, user=None):
+    def __init__(self, path, now=time.time, user=None, lang=None):
         """user 是拍板人写答复和留言用的名字；不给就从库里认，认不出用 "user"。"""
         self.path, self.now = Path(path), now
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -192,6 +193,8 @@ class Store:
             named, found = (user or "").strip(), user_of(db)
         finally:
             db.close()
+        self.lang = lang or texts.DEFAULT_LANG
+        self.t = functools.partial(texts.t, _lang=self.lang)
         self.user = named or found or DEFAULT_USER
         self.user_source = "配置" if named else "从库里认出" if found else "默认"
         # 文字里点到他：球在他手里。默认名是个普通英文词，不拿它匹配
@@ -395,7 +398,7 @@ class Store:
         if via not in ("page", "chat"):
             raise ValueError("via 只能是 page 或 chat")
         if not (choice.strip() or note.strip()) and not (via == "chat" and by == self.user):
-            raise ValueError("答复要有选项或原话")
+            raise ValueError(self.t("err.needWords"))
         number = self._number(id, "d")
         session = text_of(session, "session").strip()
         now = self.now()
@@ -403,10 +406,9 @@ class Store:
             mark = self._cursor(db)
             row = db.execute("SELECT * FROM decisions WHERE id=?", (number,)).fetchone()
             if not row:
-                raise LookupError(f"没有待定事项 {id}")
+                raise LookupError(self.t("err.noDecision", id=id))
             if row["done_at"] is not None:
-                ended = "撤回" if row["withdrawn"] else "处理"
-                raise ValueError(f"{id} 已经{ended}了（{row['result']}），不能再改；要补充请留言")
+                raise ValueError(self.t("err.withdrawn" if row["withdrawn"] else "err.handled", id=id, result=row["result"]))
             again = row["answered_at"] is not None
             old = (row["choice"] or "", row["note"] or "")
             if again and not (choice.strip() and choice != old[0]):
@@ -440,7 +442,11 @@ class Store:
 
     def message(self, by, space, text, task=None):
         with self._db() as db:
-            ident = self._add_message(db, text_of(by, "by", True), self._space(db, space)["id"], task, text)
+            try:
+                space_id = self._space(db, space)["id"]
+            except LookupError:     # 只有页面走这个接口，空间被改名时他看到的是页面用语
+                raise LookupError(self.t("ui.noSuchSpace")) from None
+            ident = self._add_message(db, text_of(by, "by", True), space_id, task, text)
             return self._message(db, ident)
 
     def _add_message(self, db, by, space_id, task, text):
@@ -824,12 +830,12 @@ class Store:
         return status, overdue
 
     def _finish(self, db, value, status, overdue):
-        value["status"], value["status_text"], value["unseen_overdue"] = status, STATUS_TEXT[status], overdue
+        value["status"], value["status_text"], value["unseen_overdue"] = status, self.t("status." + status), overdue
         if status == "seen":
-            value["status_text"] += f"（{value['seen_by']}）"
+            value["status_text"] += self.t("core.seenBy", by=value["seen_by"])
         value["space"] = db.execute("SELECT name FROM spaces WHERE id=?", (value.pop("space_id"),)).fetchone()["name"]
         if overdue:
-            value["copy_text"] = f"任务板空间“{value['space']}”有新的答复或留言（{value['id']}），请取出来处理。"
+            value["copy_text"] = self.t("core.copy", space=value["space"], id=value["id"])
         return value
 
     def _decision(self, db, number):
@@ -854,7 +860,7 @@ class Store:
     def _fact(self, db, name):
         row = db.execute("SELECT * FROM sessions WHERE name=?", (name,)).fetchone()
         if not row:
-            return {"name": name, "state": "unreadable", "question": "", "detail": "", "error": "没有上报过",
+            return {"name": name, "state": "unreadable", "question": "", "detail": "", "error": self.t("core.neverReported"),
                     "read_at": None, "updated_at": None, "children": 0, "cwd": "", "link": "", "ref": "",
                     "reply": "", "live": False, "progress_at": None, "waiting": False, "digest": None}
         value = {k: row[k] for k in ("name", "ref", "state", "question", "detail", "cwd", "link", "children",
@@ -862,7 +868,7 @@ class Store:
         last_state, last_question = self._last_read(db, name)
         age = self.now() - row["read_at"]
         if age > SESSION_TTL:
-            value.update(state="unreadable", question="", detail="", children=0, error="读取已过期",
+            value.update(state="unreadable", question="", detail="", children=0, error=self.t("core.stale"),
                          updated_at=None)
         value["waiting"] = is_waiting(value["state"], value["question"])
         # live：值得在“未归类”里露出来。在跑、在等、读不到但上次还活着的算；
@@ -877,19 +883,19 @@ class Store:
         if value["waiting"] and row["answered_question"] == value["question"]:
             stuck = (self.now() - row["answered_at"] > NOT_RECEIVED_AFTER
                      and (row["updated_at"] or 0) <= row["answered_at"])
-            value["reply"] = "可能没收到" if stuck else "已答复，等会话刷新"
+            value["reply"] = self.t("core.replyLost" if stuck else "core.replyWaiting")
         return value
 
     def _pr(self, db, url):
         row = db.execute("SELECT * FROM prs WHERE url=?", (url,)).fetchone()
         if not row:
-            return {"url": url, "state": "unread", "ci": "", "title": "", "error": "还没读", "read_at": None,
+            return {"url": url, "state": "unread", "ci": "", "title": "", "error": self.t("core.notRead"), "read_at": None,
                     "review": "", "conflict": False}
         value = dict(row)
         extra = db.execute("SELECT review,mergeable FROM pr_extra WHERE url=?", (url,)).fetchone()
         value["review"], value["conflict"] = (extra["review"], extra["mergeable"] == "conflicting") if extra else ("", False)
         if self.now() - value["read_at"] > PR_TTL:
-            value.update(state="unreadable", ci="", error="读取已过期", review="", conflict=False)
+            value.update(state="unreadable", ci="", error=self.t("core.stale"), review="", conflict=False)
         return value
 
     def _last_read(self, db, name) -> tuple[str, str]:
@@ -915,10 +921,11 @@ class Store:
         没人管、挂满时限才算。话里写清谁在问、要不要他做事；认得出任务就用任务名，不用会话名。
         """
         name, question = fact["name"], fact["question"]
-        who = (f"「{titles[0]}」" + (f"等 {len(titles)} 件" if len(titles) > 1 else "") + "的会话") if titles else f"会话 {name} "
-        if fact["reply"] == "可能没收到":
+        who = (self.t("mm.whoMany" if len(titles) > 1 else "mm.who", title=titles[0], n=len(titles), more=len(titles) - 1)
+               if titles else self.t("session.prefix", name=name))
+        if fact["reply"] == self.t("core.replyLost"):
             return [{"kind": "maybe_lost", "session": name, "loud": True,
-                     "text": f"你给{who}的答复可能没送到，它还停在：{question}。要你做的：去叫它一下"}]
+                     "text": self.t("mm.lost", who=who, question=question)}]
         if not fact["waiting"] or fact["reply"] or db.execute(
                 "SELECT 1 FROM decisions WHERE session=? AND asking=? AND answered_at IS NULL AND done_at IS NULL",
                 (name, question)).fetchone():
@@ -933,13 +940,13 @@ class Store:
             return []
         since = db.execute("SELECT since FROM asks WHERE session=?", (name,)).fetchone()
         if fact["state"] == "done" and self._owned(db, name):
-            loud, text = True, f"主控在聊天里问了你，板上还没挂：{question}。要你做的：去聊天里回它"
+            loud, text = True, self.t("mm.askedYou", question=question)
         elif self._attended(db, space_id, name):
-            loud, text = False, f"{who}在等主控：{question}（不用你做事）"
+            loud, text = False, self.t("mm.waitController", who=who, question=question)
         elif since and self.now() - since["since"] >= ESCALATE_AFTER:
-            loud, text = True, f"{who}在等人回话，现在没有主控在管：{question}。要你做的：叫一个会话接手"
+            loud, text = True, self.t("mm.noController", who=who, question=question)
         else:
-            loud, text = False, f"{who}在等人回话：{question}"
+            loud, text = False, self.t("mm.waitReply", who=who, question=question)
         return [{"kind": "waiting_unasked", "session": name, "loud": loud, "text": text}]
 
     def _home_of(self, db, name, cwd):
@@ -996,7 +1003,7 @@ class Store:
                 card["display_state"] = self._display_state(card)
                 for item in card["mismatches"]:
                     if item["kind"] == "ended" and card["display_state"] == "stalled":
-                        item["text"] = "停着：" + item["text"]
+                        item["text"] = self.t("mm.stalled", text=item["text"])
         for space_id, space in spaces.items():
             space["loose"] = [d for d in decisions if d["space_id"] == space_id and not d["task"]]
             space["loose_messages"] = [m for m in messages if m["space_id"] == space_id and not m["task"]]
@@ -1012,7 +1019,7 @@ class Store:
             space_id = self._home_of(db, name, fact["cwd"])[0]
             found = []
             if fact["state"] == "running" or fact["waiting"]:
-                found.append({"kind": "unattached", "session": name, "loud": False, "text": f"会话 {name} 没挂到任何任务"})
+                found.append({"kind": "unattached", "session": name, "loud": False, "text": self.t("mm.unattached", name=name)})
             entry = {**fact, "mismatches": found + self._asks(db, fact, space_id)}
             (spaces[space_id]["unassigned"] if space_id in spaces else homeless).append(entry)
         for item in decisions + messages:
@@ -1061,7 +1068,7 @@ class Store:
         另给一项，不从 groups 里拿掉：还开着的旧页面照常显示全部行。
         """
         loud = {t["key"] for m in space["session_mismatches"] if m["loud"] for t in m["tasks"]}
-        return {c["key"]: wait_target(c) for c in space["cards"]
+        return {c["key"]: wait_target(c, self.t) for c in space["cards"]
                 if c["display_state"] == "waiting" and c["key"] not in loud
                 and not c["decisions"] and not c["messages"] and not any(m["loud"] for m in c["mismatches"])
                 and not any(f["waiting"] or f["reply"] == "可能没收到" for f in c["facts"])
@@ -1129,7 +1136,7 @@ class Store:
                 for key in named:
                     link(card, key)
                     if by_key[key]["state"] == "done":
-                        card["passed"].append(f"「{by_key[key]['title']}」已收口")
+                        card["passed"].append(self.t("core.waitClosed", title=by_key[key]["title"]))
                 for number in ANNOTATION.findall(waiting):      # 旁注里的号：只看点名那张卡绑的，对不上当 issue 号
                     urls = [u for u, keys in numbers.get(number, {}).items() if keys & set(named)]
                     if len(urls) > 1:
@@ -1137,7 +1144,7 @@ class Store:
                     for url in urls if len(urls) == 1 else []:
                         card["pr_refs"].append(url)
                         if self._pr_state(db, url) == "done":
-                            card["passed"].append(f"#{number} 已有结果")
+                            card["passed"].append(self.t("core.waitSettled", number=number))
                 waiting_text = ""
             else:
                 waiting_text = waiting
@@ -1156,7 +1163,7 @@ class Store:
                     card["unknown"].append(f"#{number}")
                 elif state == "done":
                     merged = db.execute("SELECT state FROM prs WHERE url=?", (url,)).fetchone()["state"] == "merged"
-                    card["passed"].append(f"#{number} 已{'合入' if merged else '关闭'}")
+                    card["passed"].append(self.t("core.waitMerged" if merged else "core.waitClosedPr", number=number))
                 if not own:
                     key = next(iter(urls[url]))
                     link(card, key)                             # 等的是这个 PR：挡不挡看它，不看那张卡收没收口
@@ -1305,8 +1312,7 @@ class Store:
             behind = any(item["kind"] == "card_behind" for _, item in found)
             merged.append({
                 "kind": "card_behind" if behind else "both_quiet", "session": name, "loud": False,
-                "text": (f"会话 {name} 有了新进展，{len(found)} 张卡还是旧的" if behind
-                         else f"会话 {name} 和 {len(found)} 张卡都很久没动静，也没有子任务在跑"),
+                "text": self.t("mm.behindMany" if behind else "mm.quietMany", name=name, n=len(found)),
                 "tasks": [{"key": card["key"], "title": card["title"]} for card, _ in found]})
         return merged
 
@@ -1323,21 +1329,25 @@ class Store:
         states = {fact["state"] for fact in facts}
         if (states & {"done", "failed"} and not states & {"running", "waiting", "unreadable"}
                 and not any(f["waiting"] for f in facts)):
-            names = "、".join(f["name"] for f in facts)
-            add("ended", names, f"会话 {names} 已经{'失败' if 'failed' in states else '结束'}，卡还没收口")
+            names = self.t("core.list").join(f["name"] for f in facts)
+            add("ended", names, self.t("mm.endedFailed" if "failed" in states else "mm.ended", name=names))
         for fact in facts:
             if fact["state"] != "running":
                 continue
             name = fact["name"]
             card_at = card_times[name]
             if (fact["progress_at"] or 0) - card_at > QUIET_AFTER:
-                add("card_behind", name, f"会话 {name} 有了新进展，卡片还是旧的")
+                add("card_behind", name, self.t("mm.behind", name=name))
             elif (not fact["children"] and now - (fact["updated_at"] or fact["progress_at"] or now) > QUIET_AFTER
                   and now - card_at > QUIET_AFTER):
-                add("both_quiet", name, f"会话 {name} 和卡片都很久没动静，也没有子任务在跑")
+                add("both_quiet", name, self.t("mm.quiet", name=name))
         return found
 
     # ---- 读 ----
+
+    def texts(self):
+        """页面启动时取当前语言的词条。"""
+        return {"lang": self.lang, "texts": texts.CATALOG[self.lang]}
 
     def spaces(self):
         with self._db(False) as db:
@@ -1394,7 +1404,7 @@ class Store:
                                 " WHERE space_id=? AND task=? AND kind<>'confirm' ORDER BY seq DESC LIMIT 50",
                                 (space_id, task)).fetchall():
                 row = dict(r)
-                row["text"] = say(db, row, self.user)
+                row["text"] = say(db, row, self.user, self.t)
                 row.pop("space_id"), row.pop("task")
                 card["changes"].append(row)
             return {**card, "space": space, "cursor": self._cursor(db)}
@@ -1524,7 +1534,7 @@ class Store:
                 " FROM changes c LEFT JOIN spaces s ON s.id=c.space_id WHERE c.seq>? ORDER BY c.seq LIMIT 500",
                 (int(since),))]
             for row in rows:
-                row["text"] = say(db, row, self.user)
+                row["text"] = say(db, row, self.user, self.t)
                 row.pop("space_id")
             return {"changes": rows, "cursor": rows[-1]["seq"] if rows else int(since)}
 

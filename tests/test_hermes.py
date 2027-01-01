@@ -11,6 +11,8 @@ ROOT = Path(__file__).resolve().parent.parent / "src" / "heimdl"
 sys.path[:0] = [str(ROOT), str(ROOT / "adapters")]
 import server  # noqa: E402
 from client import call  # noqa: E402
+import texts  # noqa: E402
+texts.DEFAULT_LANG = "zh"     # 这些测试断言的是中文那一套；英文的在 test_texts.py
 
 if (ROOT / "adapters").is_dir():
     import hermes  # noqa: E402

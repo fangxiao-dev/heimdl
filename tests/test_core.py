@@ -21,6 +21,8 @@ import client                       # noqa: E402
 import mcp_server                   # noqa: E402
 from core import Store              # noqa: E402
 from server import make_server      # noqa: E402
+import texts                        # noqa: E402
+texts.DEFAULT_LANG = "zh"         # 这些测试断言的是中文那一套；英文的在 test_texts.py
 
 ENV = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
 ENV.pop("TB_BY", None)

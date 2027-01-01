@@ -26,7 +26,7 @@ The launcher starts the core and the configured adapters and restarts them when 
 
 | Path in `src/heimdl/` | Layer |
 |---|---|
-| `core.py`, `wording.py` | Core. `wording.py` turns change rows into sentences |
+| `core.py`, `wording.py`, `texts.py`, `texts.json` | Core. `wording.py` turns change rows into sentences; `texts.json` holds everything the page says, in both languages |
 | `server.py`, `mcp_server.py`, `tb.py`, `client.py`, `web/` | Entry points |
 | `adapters/`, `run.py` | Adapters and the launcher |
 

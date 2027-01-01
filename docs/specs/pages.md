@@ -1,6 +1,6 @@
 # Pages
 
-The interface is in Chinese. This document describes its behaviour, not its wording.
+The page is in English or Chinese, as the server was started (`--lang`, English by default). Both sets of wording live in `src/heimdl/texts.json`. What the user or an agent wrote is shown as written. This document describes behaviour, not wording.
 
 ## Home
 

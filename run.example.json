@@ -1,5 +1,6 @@
 {
   "port": 4720,
+  "lang": "en",
   "adapters": {
     "claude_code": {"sessions": {"controller-a": "your-job-id"}, "discover": 0, "interval": 30},
     "github": {"interval": 300}
