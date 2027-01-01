@@ -377,7 +377,14 @@ button.gc:hover{color:var(--ink)}
 .views button{min-height:30px;padding:3px 16px;border-radius:var(--r1);color:var(--ink2);font-size:13px}
 .views button[aria-pressed=true]{background:var(--card);color:var(--ink);font-weight:650;box-shadow:0 1px 3px rgba(0,0,0,.14)}
 .dep{grid-column:1/-1;min-width:0}      /* #grid2 是多列网格，图要占整行 */
-.dep-board{position:relative;overflow-x:auto;padding:4px 2px 8px}
+.dep-hint,.dep-foot{margin:0 2px 6px;color:var(--muted);font-size:12.5px}
+.dep-hint:empty,.dep-foot:empty{display:none}
+.dep-frame{position:relative}
+.dep-frame::before,.dep-frame::after{content:"";position:absolute;top:0;bottom:0;width:48px;z-index:3;pointer-events:none;opacity:0}
+.dep-frame::before{left:0;background:linear-gradient(to right,var(--bg),transparent)}
+.dep-frame::after{right:0;background:linear-gradient(to left,var(--bg),transparent)}
+.dep-frame.more-left::before,.dep-frame.more-right::after{opacity:1}
+.dep-board{position:relative;overflow-x:auto;padding:4px 2px 8px;scroll-padding-inline:48px}      /* 键盘走到的卡别停在渐变底下 */
 .dep-cols{position:relative;display:flex;align-items:flex-start;gap:40px;width:max-content;min-width:100%}
 .dep-col{display:flex;flex:none;flex-direction:column;gap:10px;width:268px}
 .dep-h{display:flex;justify-content:space-between;margin:6px 2px 0;color:var(--muted);font-size:12.5px;font-weight:650}
@@ -398,6 +405,9 @@ button.gc:hover{color:var(--ink)}
 .nh .tt{min-width:0;padding:0;font-size:14px;font-weight:650;line-height:1.45;text-align:left;overflow-wrap:anywhere}
 .nm{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;padding-left:24px}
 .nr{padding-left:24px;color:var(--muted);font-size:12.5px;overflow-wrap:anywhere}
+.nr.one{display:flex;align-items:center;gap:4px;white-space:nowrap;min-width:0}
+.nr.one>span,.nr.one .who.n{flex:none}
+.nr.one .who:not(.n){min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ntag{color:var(--muted);font-size:11.5px}
 .ntag.strong{color:var(--ink);font-weight:650}
 .ntag.need{padding:0 6px;border-radius:var(--r1);background:var(--warn-bg);color:var(--warn-ink);font-weight:650}
@@ -406,7 +416,7 @@ button.gc:hover{color:var(--ink)}
 .lk:empty{display:none}
 [data-rel=pre] .lk,[data-rel=up] .lk{color:var(--teal)}
 [data-rel=next] .lk,[data-rel=down] .lk{color:var(--blue)}
-.dep-foot{margin:6px 2px 0;color:var(--muted);font-size:12.5px}
+.dep-foot{margin-top:6px;margin-bottom:0}
 .dep-rest{display:flex;flex-direction:column;gap:10px;margin-top:14px}
 .dep-rest .dep-lone{margin-top:0}
 .dep-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(268px,100%),1fr));gap:10px;align-items:start}

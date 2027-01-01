@@ -25,6 +25,10 @@ Ordinary updates never change the order of rows.
 
 Columns are computed from what each unfinished task waits for: `waits_for`, or the waits read from its text. In the first column, tasks that can move now are kept apart from those blocked by something outside the board, paused ones and ones that wait on each other. Tasks with no links are listed separately. Hovering or selecting a task highlights everything before and after it. Tasks behind a paused one are marked.
 
+A graph wider than the page scrolls sideways. A faint fade marks an edge with more behind it, and a line above the graph says how many steps there are and which way to scroll; neither appears when the graph fits.
+
+Where lines are drawn, a card's waits on other tasks take one line: the first name, cut off if long, and how many there are when there are several. All names are in the task, which the count opens. What a card waits for outside the board is written in full. Below 900px there are no lines, and every name is listed on the card.
+
 The view is read-only. There is no dragging and no drawing of links.
 
 ## Task
