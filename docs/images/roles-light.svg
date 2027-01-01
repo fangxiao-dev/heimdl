@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="270" viewBox="0 0 800 270" role="img" aria-labelledby="title">
+  <title id="title">You talk with the proxy and decide on Heimdl. The proxy dispatches to controllers, which dispatch to workers. Heimdl shows the controllers.</title>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; text-anchor: middle; fill: #1f2328; }
+    .node { fill: #ffffff; stroke: #8c959f; stroke-width: 1.5; }
+    .name { font-size: 23px; font-weight: 600; }
+    .small { font-size: 21px; }
+    .label { font-size: 20px; fill: #59636e; }
+    .edge { fill: none; stroke: #6e7781; stroke-width: 1.5; }
+    .accent { fill: #157a70; }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#6e7781"/>
+    </marker>
+  </defs>
+
+  <!-- the level Heimdl shows -->
+  <rect x="436" y="10" width="176" height="250" rx="14" fill="#157a70" fill-opacity="0.10"/>
+  <path d="M296 220 H436" fill="none" stroke="#157a70" stroke-width="1.5" stroke-dasharray="5 5"/>
+  <text class="label" x="367" y="208">shows this</text>
+  <text class="label" x="367" y="244">level</text>
+
+  <path class="edge" d="M36 115 V62 H175" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+  <text class="label" x="106" y="50">talk</text>
+  <path class="edge" d="M36 155 V220 H166" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+  <text class="label" x="101" y="208">see and</text>
+  <text class="label" x="101" y="244">decide</text>
+
+  <path class="edge" d="M287 62 H444" marker-end="url(#arrow)"/>
+  <path class="edge" d="M362 62 V166 H444" marker-end="url(#arrow)"/>
+  <text class="label" x="362" y="50">dispatch</text>
+  <path class="edge" d="M604 62 H700" marker-end="url(#arrow)"/>
+  <path class="edge" d="M604 166 H700" marker-end="url(#arrow)"/>
+  <text class="label" x="656" y="50">dispatch</text>
+
+  <rect class="node" x="4" y="115" width="64" height="40" rx="20"/>
+  <text class="small" x="36" y="142">You</text>
+
+  <rect class="node" x="175" y="36" width="112" height="52" rx="10"/>
+  <text class="name" x="231" y="70">Proxy</text>
+
+  <rect x="166" y="190" width="130" height="60" rx="10" fill="#e8f2f1" stroke="#157a70" stroke-width="2.5"/>
+  <text class="name accent" x="231" y="228">Heimdl</text>
+
+  <rect class="node" x="444" y="36" width="160" height="52" rx="10"/>
+  <text class="name" x="524" y="70">Controller A</text>
+  <rect class="node" x="444" y="140" width="160" height="52" rx="10"/>
+  <text class="name" x="524" y="174">Controller B</text>
+
+  <rect class="node" x="700" y="40" width="98" height="44" rx="10"/>
+  <text class="small" x="749" y="69">Workers</text>
+  <rect class="node" x="700" y="144" width="98" height="44" rx="10"/>
+  <text class="small" x="749" y="173">Workers</text>
+</svg>

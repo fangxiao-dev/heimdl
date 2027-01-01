@@ -12,24 +12,21 @@ Open it, and within ten seconds you know:
 
 Answer on the page, and your agents pick it up. Any agent that supports MCP can use the board. Session state is read automatically from Claude Code; adapters can add other hosts.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/board-dark.png">
+  <img alt="A Heimdl space called Checkout v2, with Chinese interface labels. One task asks whether to keep guest checkout and offers two options, one marked as suggested. Below it, tasks in progress show their pull request status, a waiting task is folded into one line, and a small warning mark flags a task whose session has ended." src="docs/images/board-light.png">
+</picture>
+
 > **Status: pre-release.** The code is being moved into this repository, so there is nothing to install yet. Progress: [migration](docs/implementations/2027-01-01-initial-migration/README.md).
 
 ## Who does what
 
 One proxy, many controllers, one board.
 
-```mermaid
-flowchart LR
-    U([You]) <--> P[Proxy]
-    subgraph H["Shown on Heimdl"]
-        direction TB
-        C1[Controller A]
-        C2[Controller B]
-    end
-    P --> C1 & C2
-    C1 --> W1[Workers]
-    C2 --> W2[Workers]
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/roles-dark.svg">
+  <img alt="You talk with the proxy, and you see and decide on Heimdl, a panel beside it. The proxy dispatches to Controller A and Controller B, and each dispatches to its workers. Heimdl shows the controllers' level." src="docs/images/roles-light.svg">
+</picture>
 
 | Level | Role | What it is |
 |---|---|---|

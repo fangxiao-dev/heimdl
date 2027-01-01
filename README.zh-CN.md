@@ -12,24 +12,21 @@
 
 在页面上答复，agent 会取走。支持 MCP 的 agent 都能用。目前能自动读取 Claude Code 的会话状态，其他宿主可以加适配。
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/board-dark.png">
+  <img alt="Heimdl 里名为 Checkout v2 的空间（示例数据为英文）。一件任务在问是否保留游客结账，给了两个选项并标出建议；下面进行中的任务带 PR 状态，等待中的任务收成一行，会话已结束的任务带一个小提示标志。" src="docs/images/board-light.png">
+</picture>
+
 > **状态：尚未发布。** 代码正在迁入这个仓库，现在还不能安装。进度见[迁移说明](docs/implementations/2027-01-01-initial-migration/README.md)（英文）。
 
 ## 谁做什么
 
 一个 proxy，多个 controller，一块板。
 
-```mermaid
-flowchart LR
-    U([你]) <--> P[Proxy]
-    subgraph H["Heimdl 显示这一层"]
-        direction TB
-        C1[Controller A]
-        C2[Controller B]
-    end
-    P --> C1 & C2
-    C1 --> W1[Workers]
-    C2 --> W2[Workers]
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/roles-dark.svg">
+  <img alt="你和 proxy 对话，在旁边的面板 Heimdl 上查看和拍板。proxy 派活给 Controller A 和 Controller B，它们再派给各自的 Workers。Heimdl 显示 controller 这一层。" src="docs/images/roles-light.svg">
+</picture>
 
 | 级 | 做什么 | 是什么 |
 |---|---|---|
