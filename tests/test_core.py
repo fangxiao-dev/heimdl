@@ -1678,6 +1678,16 @@ class InboxWithoutSpace(Base):
         self.assertRegex(got["note"], "只看")
         self.assertEqual(self.statuses(), ["saved", "saved"])
 
+    def test_tb_without_own_name_marks_nothing_when_a_space_is_given(self):
+        # 甲有人认领，乙没人认领：以前不带 --me 取乙，会记在写入者名下
+        for space in ("甲", "乙"):
+            got = self.tb("--by", "someone", "inbox", "--space", space)
+            self.assertEqual([m["space"] for m in got["messages"]], [space])
+            self.assertRegex(got["note"], "只看")
+        self.assertEqual(self.statuses(), ["saved", "saved"])
+        self.tb("--me", "boss", "inbox", "--space", "乙")     # 报了自己是谁，照常记
+        self.assertEqual(self.statuses(), ["saved", "seen"])
+
 
 class Mcp:
     """真的起一个 MCP 子进程，按行收发 JSON-RPC。"""
