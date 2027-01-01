@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+.venv/
+dist/
+*.egg-info/
+
+# Real boards are private
+/data/
+*.db
+*.db-shm
+*.db-wal
+run.json
+
+# Local agent settings
+.claude/
