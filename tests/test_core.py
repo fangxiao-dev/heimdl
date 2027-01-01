@@ -674,6 +674,7 @@ class Rules(Base):
         self.store.done("proxy", other, "不用了", withdraw=True)
         self.store.claim("p", "boss", "甲")
         self.store.release("p", "boss", "甲")
+        self.store.settings("user", digest_enabled=True)       # 默认是关的：先开，关掉才算一处变化
         self.store.settings("user", digest_enabled=False, digest_interval=600)
         texts = [c["text"] for c in self.store.changes()["changes"]]
         for wanted in ("关联任务：「导入缺陷修复」", "标为未开工", "在等：上游", "现状：做一半", "绑定 PR：#8",
@@ -698,7 +699,7 @@ class Rules(Base):
 
     def test_digest_settings_defaults_and_limits(self):
         self.assertEqual(self.store.spaces()["digest"], {
-            "available": False, "enabled": True, "interval": 300, "calls_today": 0, "in_tokens_today": 0,
+            "available": False, "enabled": False, "interval": 300, "calls_today": 0, "in_tokens_today": 0,
             "out_tokens_today": 0, "error": ""})
         for bad in ({"digest_interval": 59}, {"digest_interval": 3601}, {"digest_interval": "300"},
                     {"digest_interval": True}, {"digest_enabled": "false"}):

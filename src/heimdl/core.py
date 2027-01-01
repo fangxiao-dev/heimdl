@@ -770,7 +770,7 @@ class Store:
                            (self._today(),)).fetchone() or (0, 0, 0)
         fresh = self.now() - float(stored.get("digest_reported_at", 0)) <= SESSION_TTL
         return {"available": fresh and stored.get("digest_available") == "1",
-                "enabled": stored.get("digest_enabled", "1") == "1",
+                "enabled": stored.get("digest_enabled", "0") == "1",      # 默认关：打开后会话内容会离开本机
                 "interval": int(stored.get("digest_interval", DIGEST_INTERVAL[0])),
                 "calls_today": usage[0], "in_tokens_today": usage[1], "out_tokens_today": usage[2],
                 "error": stored.get("digest_error", "")}

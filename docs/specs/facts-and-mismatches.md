@@ -37,6 +37,8 @@ After the user answers, the session's old question is not reported again. If the
 
 ## Digest (optional)
 
-With the digest switched on, an inexpensive model reads the latest messages of active sessions and returns one line, plus a hint if something may need attention. It sends session text to the configured provider.
+With the digest switched on, an inexpensive model reads the latest messages of active sessions and returns one line, plus a hint if something may need attention.
 
-A hint is only a lead for the proxy. It never creates a decision or a mismatch and does not affect ordering. The user controls the switch and the interval. Today the switch is on by default, and the digest runs once a model key is available. The [initial migration](../implementations/2027-01-01-initial-migration/README.md) changes the default to off.
+**It is off by default.** Turning it on sends session names and recent messages to the configured model provider, so they leave this machine. The settings panel says so. While it is off, the session adapter still reads session records locally, and sends nothing.
+
+A hint is only a lead for the proxy. It never creates a decision or a mismatch and does not affect ordering. The user controls the switch and the interval.

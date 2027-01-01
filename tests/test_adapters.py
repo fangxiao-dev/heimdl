@@ -161,6 +161,7 @@ class Replay(unittest.TestCase):
         self.assertEqual(self.report({"ctl-a": "zzz"})[0]["state"], "unreadable")
 
     def test_command_reports_through_service(self):
+        self.store.settings("user", digest_enabled=True)        # 默认是关的
         server = make_server(self.store.path, 0)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
@@ -202,6 +203,7 @@ class Digest(unittest.TestCase):
         patcher = mock.patch.object(digest, "api_key", lambda: self.key)
         patcher.start()
         self.addCleanup(patcher.stop)
+        client.call(self.url, "/api/settings", {"by": "user", "digest_enabled": True})     # 默认是关的
 
     def fake(self, key, messages, name, model, endpoint, pending=""):
         self.calls.append(name)

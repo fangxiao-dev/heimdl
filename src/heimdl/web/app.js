@@ -548,6 +548,7 @@ function renderSettings(force) {
   box.replaceChildren(...[
     h('label', { class: 'sw' }, h('input', { type: 'checkbox', 'data-k': 'on', checked: dg.enabled && dg.available, disabled: off, onchange: (e) => saveDigest({ digest_enabled: e.target.checked, digest_interval: dg.interval }) }), h('span', null, '读会话')),
     !dg.available && h('p', { class: 'hint' }, '没有配置密钥'),
+    h('p', { class: 'hint' }, '开启后，会话名和最近的消息会发给配置的模型服务，离开本机。'),
     h('div', { class: 'seg' }, INTERVALS.map((m) => h('button', { type: 'button', 'data-k': 'i' + m, 'aria-pressed': String(dg.interval === m * 60), disabled: off, onclick: () => { if (dg.interval !== m * 60) saveDigest({ digest_enabled: !!dg.enabled, digest_interval: m * 60 }); } }, m + ' 分钟'))),
     h('p', { class: 'usage' }, '今天 ' + dg.calls_today + ' 次 · 输入 ' + dg.in_tokens_today + ' · 输出 ' + dg.out_tokens_today + ' token'),
     dg.error && h('p', { class: 'hint warnt' }, dg.error),
