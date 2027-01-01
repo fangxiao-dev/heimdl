@@ -1,6 +1,6 @@
 # Heimdl
 
-**一个 proxy，多个 controller，一块板。**
+**一块轻量的决策板，帮你盯住多个 AI 编码会话。**
 
 [English](README.md)
 
@@ -10,24 +10,25 @@
 - 什么在推进
 - 什么刚变了
 
-在页面上答复，agent 会取走。
-
-名字取自北欧神话里的守望者 Heimdall（海姆达尔），他能看见每一个世界。在这里，每个 controller 看着一个世界。
+在页面上答复，agent 会取走。支持 MCP 的 agent 都能用。目前能自动读取 Claude Code 的会话状态，其他宿主可以加适配。
 
 > **状态：尚未发布。** 代码正在迁入这个仓库，现在还不能安装。进度见[迁移说明](docs/implementations/2027-01-01-initial-migration/README.md)（英文）。
 
 ## 谁做什么
 
+一个 proxy，多个 controller，一块板。
+
 ```mermaid
-flowchart TD
+flowchart LR
     U([你]) <--> P[Proxy]
     subgraph H["Heimdl 显示这一层"]
-        C1["Controller A"]
-        C2["Controller B"]
+        direction TB
+        C1[Controller A]
+        C2[Controller B]
     end
     P --> C1 & C2
-    C1 --> W1[Worker] & W2[Worker]
-    C2 --> W3[Worker] & W4[Worker]
+    C1 --> W1[Workers]
+    C2 --> W2[Workers]
 ```
 
 | 级 | 做什么 | 是什么 |
@@ -48,6 +49,10 @@ flowchart TD
 ## 文档
 
 从[文档地图](docs/README.md)开始（英文）。界面目前是中文，英文以后再加。
+
+## 名字的由来
+
+取自北欧神话里的守望者 Heimdall（海姆达尔），他能看见每一个世界。在这里，每个 controller 看着一个世界。
 
 ## 许可证
 

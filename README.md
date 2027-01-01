@@ -1,6 +1,6 @@
 # Heimdl
 
-**One proxy, many controllers, one board.**
+**A lightweight decision board for supervising many AI coding sessions.**
 
 [简体中文](README.zh-CN.md)
 
@@ -10,24 +10,25 @@ Open it, and within ten seconds you know:
 - what is moving
 - what just changed
 
-Answer on the page, and your agents pick it up.
-
-The name is short for Heimdall, the watchman of Norse myth who sees into every realm. Here, each controller looks after a realm.
+Answer on the page, and your agents pick it up. Any agent that supports MCP can use the board. Session state is read automatically from Claude Code; adapters can add other hosts.
 
 > **Status: pre-release.** The code is being moved into this repository, so there is nothing to install yet. Progress: [migration](docs/implementations/2027-01-01-initial-migration/README.md).
 
 ## Who does what
 
+One proxy, many controllers, one board.
+
 ```mermaid
-flowchart TD
+flowchart LR
     U([You]) <--> P[Proxy]
     subgraph H["Shown on Heimdl"]
-        C1["Controller A"]
-        C2["Controller B"]
+        direction TB
+        C1[Controller A]
+        C2[Controller B]
     end
     P --> C1 & C2
-    C1 --> W1[Worker] & W2[Worker]
-    C2 --> W3[Worker] & W4[Worker]
+    C1 --> W1[Workers]
+    C2 --> W2[Workers]
 ```
 
 | Level | Role | What it is |
@@ -48,6 +49,10 @@ It runs on your machine, with the Python standard library and SQLite. There is n
 ## Documentation
 
 Start at the [documentation map](docs/README.md). The interface is in Chinese for now; English will follow.
+
+## Why the name
+
+Heimdl is short for Heimdall, the watchman of Norse myth who sees into every realm. Here, each controller looks after a realm.
 
 ## License
 
