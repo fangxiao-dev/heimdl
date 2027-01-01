@@ -50,16 +50,16 @@
 ```sh
 git clone https://github.com/fangxiao-dev/heimdl
 cd heimdl
-python src/heimdl/server.py --db data/example.db
+python src/heimdl/server.py --port 4800 --db data/example.db
 ```
 
 另开一个终端，在同一目录里填入虚构的示例数据：
 
 ```sh
-python examples/demo_board.py --url http://127.0.0.1:4720
+python examples/demo_board.py --url http://127.0.0.1:4800
 ```
 
-打开 <http://127.0.0.1:4720>。会话状态 5 分钟、PR 状态 30 分钟后过期，再运行一次脚本即可刷新。
+打开 <http://127.0.0.1:4800>。会话状态 5 分钟、PR 状态 30 分钟后过期，再运行一次脚本即可刷新。
 
 ## 正式使用
 

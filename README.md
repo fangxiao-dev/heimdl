@@ -50,16 +50,16 @@ You need Python 3.10 or newer, and nothing else: no packages and no build step.
 ```sh
 git clone https://github.com/fangxiao-dev/heimdl
 cd heimdl
-python src/heimdl/server.py --db data/example.db
+python src/heimdl/server.py --port 4800 --db data/example.db
 ```
 
 In a second terminal, in the same folder, fill it with made-up data:
 
 ```sh
-python examples/demo_board.py --url http://127.0.0.1:4720
+python examples/demo_board.py --url http://127.0.0.1:4800
 ```
 
-Open <http://127.0.0.1:4720>. The board trusts session facts for five minutes and pull request facts for thirty; run the script again to refresh them.
+Open <http://127.0.0.1:4800>. The board trusts session facts for five minutes and pull request facts for thirty; run the script again to refresh them.
 
 ## Use it
 
