@@ -9,3 +9,6 @@ Notable changes for people who use Heimdl. Nothing has been released yet.
 - The user's name is a setting.
 - The session digest is off by default.
 - Setup instructions and an example launcher configuration.
+- Tests run on Windows, macOS and Linux for every pull request.
+- The server no longer looks up a host name when it starts. On some Macs that took 35 seconds and the launcher gave up.
+- `tb inbox --space` no longer marks anything as seen unless a session is named (`--me` or `TB_SESSION`).

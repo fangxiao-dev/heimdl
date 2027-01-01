@@ -34,4 +34,5 @@ The agent that handles a space's answers claims it under a registered session na
 
 - Only the responsible session marks answers as seen. Others can read them without marking them.
 - If nobody is responsible, or the responsible session has ended and is not listening, any agent that collects an answer marks it as seen.
+- The command line marks nothing unless it is told which session is collecting (`--me` or `TB_SESSION`), with or without a space.
 - A claim ends when another session claims the space or the holder releases it.

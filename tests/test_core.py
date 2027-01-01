@@ -1228,6 +1228,11 @@ class Quiet(Base):
 
 
 class Service(Base):
+    def test_starting_the_server_looks_no_name_up(self):
+        # 反查在有些 Mac 上要 35 秒，启动器等 20 秒就放弃了
+        with mock.patch("socket.getfqdn", side_effect=AssertionError("启动时反查了主机名")):
+            make_server(self.db, 0).server_close()
+
     def setUp(self):
         super().setUp()
         server = make_server(self.db, 0)
@@ -1645,9 +1650,12 @@ class InboxWithoutSpace(Base):
         mcp.request("initialize")
         return mcp
 
-    def tb(self, *args):
+    def tb(self, *args, session=None):
+        env = {k: v for k, v in ENV.items() if k != "TB_SESSION"}
+        if session:
+            env["TB_SESSION"] = session
         done = subprocess.run([sys.executable, str(APP / "tb.py"), "--url", self.url, *args],
-                              capture_output=True, env={k: v for k, v in ENV.items() if k != "TB_SESSION"}, timeout=30)
+                              capture_output=True, env=env, timeout=30)
         self.assertEqual(done.returncode, 0, done.stderr.decode("utf-8", "replace"))
         return json.loads(done.stdout.decode("utf-8"))
 
@@ -1677,6 +1685,16 @@ class InboxWithoutSpace(Base):
         self.assertEqual([m["space"] for m in got["messages"]], ["甲", "乙"])
         self.assertRegex(got["note"], "只看")
         self.assertEqual(self.statuses(), ["saved", "saved"])
+
+    def test_tb_without_own_name_marks_nothing_when_a_space_is_given(self):
+        # 甲有人认领，乙没人认领：以前不带 --me 取乙，会记在写入者名下
+        for space in ("甲", "乙"):
+            got = self.tb("--by", "someone", "inbox", "--space", space)
+            self.assertEqual([m["space"] for m in got["messages"]], [space])
+            self.assertRegex(got["note"], "只看")
+        self.assertEqual(self.statuses(), ["saved", "saved"])
+        self.tb("inbox", "--space", "乙", session="boss")      # 环境变量里报了自己是谁，和 --me 一样照常记
+        self.assertEqual(self.statuses(), ["saved", "seen"])
 
 
 class Mcp:

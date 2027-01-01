@@ -18,7 +18,7 @@ python src/heimdl/server.py --db data/example.db
 python examples/demo_board.py --url http://127.0.0.1:4720   # in a second terminal
 ```
 
-Run all tests from the repository root. They use temporary databases and local ports, and take about four minutes.
+Run all tests from the repository root. They use temporary databases and local ports, and take about four minutes. Pull requests run them on Windows, macOS and Linux with Python 3.10 and the latest release, and check that the core and entry points name no host.
 
 ```sh
 python -m unittest discover -s tests

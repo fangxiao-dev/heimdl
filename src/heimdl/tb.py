@@ -74,7 +74,7 @@ def build() -> argparse.ArgumentParser:
     for flag in ("task", "background", "suggestion", "session"):
         ask.add_argument(f"--{flag}")
     ask.add_argument("--option", action="append")
-    command("inbox", "取没处理完的答复和留言；不给 --space 只取 --me 认领的空间，没带 --me 则全部只看不标记").add_argument("--space")
+    command("inbox", "取没处理完的答复和留言；不给 --space 只取 --me 认领的空间。没带 --me（也没设 TB_SESSION）只看不标记").add_argument("--space")
     done = command("done", "标记已处理", "id", "result")
     done.add_argument("--withdraw", action="store_true")
     done.add_argument("--revised", type=int, help="他改过答复时，你处理的是哪一版")
@@ -121,11 +121,11 @@ def run(a) -> dict:
                                         "background": a.background, "options": a.option,
                                         "suggestion": a.suggestion, "session": a.session})
     if a.command == "inbox":
-        if a.space or a.me:
+        if a.me:
             return inbox(a.url, a.by, a.space, a.me)
         # 没报自己是谁：只看。核心对拍板人本人的取件不记“已看到”，借他的名字来读，什么也不写
         user = call(a.url, "/api/spaces")["user"]
-        return {**call(a.url, "/api/inbox", {"by": user}), "note": "只看，没有标记已看到。要接手带 --me 登记名。"}
+        return {**call(a.url, "/api/inbox", {"by": user, "space": a.space}), "note": "只看，没有标记已看到。要接手带 --me 登记名。"}
     if a.command == "done":
         return call(a.url, "/api/done", {"by": a.by, "id": a.id, "result": a.result, "withdraw": a.withdraw,
                                          "revised": a.revised})

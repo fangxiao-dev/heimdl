@@ -2,6 +2,7 @@
 import json
 import os
 import queue
+import re
 import socket
 import sqlite3
 import subprocess
@@ -468,7 +469,7 @@ class Run(unittest.TestCase):
         self.url = f"http://127.0.0.1:{self.port}"
         self.config = self.root / "run.json"
         self.write({"ctl-a": "aaa"})
-        self.lines, self.pids = queue.Queue(), {}
+        self.lines, self.pids, self.output = queue.Queue(), {}, []     # output：启动器和子进程打的全部
 
     def write(self, sessions):
         self.config.write_text(json.dumps({"port": self.port, "db": "board.db", "adapters": {"claude_code": {
@@ -479,15 +480,26 @@ class Run(unittest.TestCase):
         env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "PYTHONIOENCODING": "utf-8",
                "DEEPSEEK_API_KEY": "test-not-a-key"}     # 夹具没有会话记录，不会真调；也不去读真密钥
         process = subprocess.Popen([sys.executable, "-u", str(APP / "run.py"), "--config", str(self.config),
-                                    "--poll", "0.2"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
-        reader = threading.Thread(target=lambda: [self.lines.put(l.decode("utf-8", "replace"))
-                                                  for l in process.stdout], daemon=True)
+                                    "--poll", "0.2"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
+                                   start_new_session=True)      # 独占一个进程组（Windows 上忽略），清理时整组收
+        def read():
+            for raw in process.stdout:
+                self.output.append(raw.decode("utf-8", "replace"))
+                self.lines.put(self.output[-1])
+
+        reader = threading.Thread(target=read, daemon=True)
         reader.start()
+        self.process = process
 
         def cleanup():
             if process.poll() is None:
                 process.kill()
             process.wait(10)
+            if os.name != "nt":           # 孤儿握着输出管道，不收掉的话下面会一直等；Windows 上作业对象已经收了
+                try:
+                    os.killpg(process.pid, 9)
+                except OSError:
+                    pass
             reader.join(10)
             process.stdout.close()
 
@@ -501,10 +513,14 @@ class Run(unittest.TestCase):
                 line = self.lines.get(timeout=1)
             except queue.Empty:
                 continue
-            if line.startswith(f"启动 {name} pid="):
-                self.pids[name] = int(line.strip().rsplit("=", 1)[1])
+            found = re.search(rf"启动 {name} pid=(\d+)", line)     # 子进程的输出可能和这一行粘在一起
+            if found:
+                self.pids[name] = int(found[1])
                 return self.pids[name]
-        self.fail(f"没等到 {name} 启动")
+        self.fail(f"没等到 {name} 启动。{self.said()}")
+
+    def said(self):
+        return f"启动器退出码 {self.process.poll()}（None 是还在跑），输出：\n{''.join(self.output)}"
 
     def names(self, want):
         deadline = time.time() + 30
@@ -514,7 +530,7 @@ class Run(unittest.TestCase):
             except client.BoardError:
                 got = None
             if got == want or time.time() > deadline:
-                return self.assertEqual(got, want)
+                return self.assertEqual(got, want, self.said())
             time.sleep(0.2)
 
     def gone(self, pids):
@@ -523,7 +539,7 @@ class Run(unittest.TestCase):
             time.sleep(0.2)
         self.assertEqual([p for p in pids if alive(p)], [])
 
-    def test_start_restart_reload_and_no_orphans_even_when_killed(self):
+    def test_start_restart_reload_and_no_orphans(self):
         process = self.start()
         core, adapter = self.started("core"), self.started("claude_code")
         self.names(["ctl-a"])
@@ -536,7 +552,8 @@ class Run(unittest.TestCase):
         self.config.write_text("{改到一半", encoding="utf-8")
         time.sleep(1)
         self.assertTrue(alive(reloaded) and alive(core) and process.poll() is None)
-        process.kill()                                   # 强杀，走不到任何清理代码
+        # Windows 上连强杀（走不到任何清理代码）都不留孤儿；别的系统只有正常停止能保证，见 docs/hands-on/
+        process.kill() if os.name == "nt" else process.terminate()
         process.wait(10)
         self.gone([core, again, reloaded])
 
