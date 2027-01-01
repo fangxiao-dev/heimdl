@@ -74,7 +74,7 @@ def build() -> argparse.ArgumentParser:
     for flag in ("task", "background", "suggestion", "session"):
         ask.add_argument(f"--{flag}")
     ask.add_argument("--option", action="append")
-    command("inbox", "取没处理完的答复和留言；不给 --space 只取 --me 认领的空间。没带 --me 只看不标记").add_argument("--space")
+    command("inbox", "取没处理完的答复和留言；不给 --space 只取 --me 认领的空间。没带 --me（也没设 TB_SESSION）只看不标记").add_argument("--space")
     done = command("done", "标记已处理", "id", "result")
     done.add_argument("--withdraw", action="store_true")
     done.add_argument("--revised", type=int, help="他改过答复时，你处理的是哪一版")

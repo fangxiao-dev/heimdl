@@ -114,7 +114,7 @@ Write tools return `ok` with the id or fields that changed, and `mismatches` whe
 | `brief [space]`, `show <space> [task]`, `changes --since N` | Read |
 | `update <json or ->`, `task <space> <key> [--title --status --next --stage --state --group --waiting-on ...]` | Write tasks. Lists: `--session --pr --related --waits-for`, each with `--add-` and `--remove-` forms |
 | `ask <space> <question> [--task --background --option --suggestion --session]` | Ask the user |
-| `inbox [--space]`, `done <id> <result>`, `chat <id> <words> [--result]` | Handle answers. Without `--me`, `inbox` only reads and marks nothing, with or without `--space` |
+| `inbox [--space]`, `done <id> <result>`, `chat <id> <words> [--result]` | Handle answers. Without `--me` or `TB_SESSION`, `inbox` only reads and marks nothing, with or without `--space` |
 | `claim <space> <session>`, `release <space> <session>` | Responsibility for a space |
 | `wait --me SESSION [--space X] [--hints]` | Block until an uncollected answer or message arrives, print it, exit 0 |
 

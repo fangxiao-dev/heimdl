@@ -1645,9 +1645,12 @@ class InboxWithoutSpace(Base):
         mcp.request("initialize")
         return mcp
 
-    def tb(self, *args):
+    def tb(self, *args, session=None):
+        env = {k: v for k, v in ENV.items() if k != "TB_SESSION"}
+        if session:
+            env["TB_SESSION"] = session
         done = subprocess.run([sys.executable, str(APP / "tb.py"), "--url", self.url, *args],
-                              capture_output=True, env={k: v for k, v in ENV.items() if k != "TB_SESSION"}, timeout=30)
+                              capture_output=True, env=env, timeout=30)
         self.assertEqual(done.returncode, 0, done.stderr.decode("utf-8", "replace"))
         return json.loads(done.stdout.decode("utf-8"))
 
@@ -1685,7 +1688,7 @@ class InboxWithoutSpace(Base):
             self.assertEqual([m["space"] for m in got["messages"]], [space])
             self.assertRegex(got["note"], "只看")
         self.assertEqual(self.statuses(), ["saved", "saved"])
-        self.tb("--me", "boss", "inbox", "--space", "乙")     # 报了自己是谁，照常记
+        self.tb("inbox", "--space", "乙", session="boss")      # 环境变量里报了自己是谁，和 --me 一样照常记
         self.assertEqual(self.statuses(), ["saved", "seen"])
 
 

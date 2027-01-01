@@ -468,7 +468,7 @@ class Run(unittest.TestCase):
         self.url = f"http://127.0.0.1:{self.port}"
         self.config = self.root / "run.json"
         self.write({"ctl-a": "aaa"})
-        self.lines, self.pids, self.spawned = queue.Queue(), {}, set()
+        self.lines, self.pids = queue.Queue(), {}
 
     def write(self, sessions):
         self.config.write_text(json.dumps({"port": self.port, "db": "board.db", "adapters": {"claude_code": {
@@ -479,7 +479,8 @@ class Run(unittest.TestCase):
         env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "PYTHONIOENCODING": "utf-8",
                "DEEPSEEK_API_KEY": "test-not-a-key"}     # 夹具没有会话记录，不会真调；也不去读真密钥
         process = subprocess.Popen([sys.executable, "-u", str(APP / "run.py"), "--config", str(self.config),
-                                    "--poll", "0.2"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
+                                    "--poll", "0.2"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
+                                   start_new_session=True)      # 独占一个进程组（Windows 上忽略），清理时整组收
         reader = threading.Thread(target=lambda: [self.lines.put(l.decode("utf-8", "replace"))
                                                   for l in process.stdout], daemon=True)
         reader.start()
@@ -488,9 +489,11 @@ class Run(unittest.TestCase):
             if process.poll() is None:
                 process.kill()
             process.wait(10)
-            for pid in self.spawned:      # 孤儿握着输出管道，不收掉的话下面会一直等
-                if alive(pid):
-                    os.kill(pid, 9)
+            if os.name != "nt":           # 孤儿握着输出管道，不收掉的话下面会一直等；Windows 上作业对象已经收了
+                try:
+                    os.killpg(process.pid, 9)
+                except OSError:
+                    pass
             reader.join(10)
             process.stdout.close()
 
@@ -506,7 +509,6 @@ class Run(unittest.TestCase):
                 continue
             if line.startswith(f"启动 {name} pid="):
                 self.pids[name] = int(line.strip().rsplit("=", 1)[1])
-                self.spawned.add(self.pids[name])
                 return self.pids[name]
         self.fail(f"没等到 {name} 启动")
 
