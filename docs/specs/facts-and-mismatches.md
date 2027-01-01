@@ -31,12 +31,16 @@ A mismatch is the proxy's problem first. By default it is a small mark on the ro
 
 - the user's answer may not have reached the session
 - the responsible session has finished its turn and left a question for the user in chat
-- any other question has stood for 15 minutes without being handled
+- any other question has stood for 15 minutes and nobody else is running the space. A session runs it when it holds the claim and is listening, or was seen within two hours
+
+A question the responsible session asked in chat is covered while it has its own decision on the board that is not processed: an open one, or one answered in the ten minutes before the question was read.
 
 After the user answers, the session's old question is not reported again. If the session shows no progress after 10 minutes, the board says the answer may not have arrived.
 
 ## Digest (optional)
 
-With the digest switched on, an inexpensive model reads the latest messages of active sessions and returns one line, plus a hint if something may need attention. It sends session text to the configured provider.
+With the digest switched on, an inexpensive model reads the latest messages of active sessions and returns one line, plus a hint if something may need attention.
 
-A hint is only a lead for the proxy. It never creates a decision or a mismatch and does not affect ordering. The user controls the switch and the interval. Today the switch is on by default, and the digest runs once a model key is available. The [initial migration](../implementations/2027-01-01-initial-migration/README.md) changes the default to off.
+**It is off by default.** Turning it on sends session names and recent messages to the configured model provider, so they leave this machine. The settings panel says so. While it is off, the session adapter still reads session records locally, and sends nothing.
+
+A hint is only a lead for the proxy. It never creates a decision or a mismatch and does not affect ordering. The user controls the switch and the interval.

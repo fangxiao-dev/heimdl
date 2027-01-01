@@ -13,19 +13,19 @@ A single column with one card per group and one row per task.
 - **A task with a decision is open and comes first**, and so does its group. The question, background, options and suggestion are in the row, and the user answers there.
 - **Other tasks take one line**: state icon, title, a dot if something changed since the last visit, pull request badges and the stage. Details appear on hover or keyboard focus, or by expanding the row on a phone.
 - **Waiting tasks fold into one line** at the bottom of the group, which names what each is waiting for. A task is not folded if the user has to act on it or if what it waited for has happened.
-- **Closed tasks** fold into the group heading as a count. Planned and paused tasks sit at the bottom of the page.
+- **Closed tasks** fold into the group heading as a count. Planned and paused tasks sit at the bottom of the page. Either kind stays in the group while something about it needs attention, and a queued task comes out when it is the user's turn or it is unblocked.
 
 Ordinary updates never change the order of rows.
 
 ## Space: dependency view
 
-Columns are computed from `waits_for`. Tasks that can move now are kept apart from tasks blocked by something outside the board. Hovering a task highlights everything before and after it. Tasks behind a paused one are marked.
+Columns are computed from what each unfinished task waits for: `waits_for`, or the waits read from its text. In the first column, tasks that can move now are kept apart from those blocked by something outside the board, paused ones and ones that wait on each other. Tasks with no links are listed separately. Hovering or selecting a task highlights everything before and after it. Tasks behind a paused one are marked.
 
 The view is read-only. There is no dragging and no drawing of links.
 
 ## Task
 
-Current status, next action and waits come first. Then come open decisions, sessions and pull requests, recent processed decisions, recent changes, related tasks and a message box. Sections with nothing in them do not appear.
+Decisions that are not processed come first, then the current status, next action and waits. Then related tasks, the latest processed decision with the rest folded, sessions and pull requests, recent changes and a message box. Sections with nothing in them do not appear.
 
 ## Everywhere
 

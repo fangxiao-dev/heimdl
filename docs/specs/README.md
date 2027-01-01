@@ -9,7 +9,6 @@ Each spec describes what Heimdl does **today**. Plans belong in [implementations
 | [Facts and mismatches](facts-and-mismatches.md) | What programs read, and how contradictions appear |
 | [Pages](pages.md) | What the user sees and where |
 | [Interfaces](interfaces.md) | HTTP, MCP and command-line rules |
-
-The specs were written from the code that is being migrated. Until it lands, they are the contract the migration must meet.
+| [API reference](api.md) | Endpoints, fields, tools and commands |
 
 Change a spec in the same pull request as the behaviour. If a spec and the code disagree, one of them has a bug: find out which before changing either.

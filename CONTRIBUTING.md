@@ -9,4 +9,26 @@ Heimdl is a small project in pre-release. Issues and focused pull requests are w
 
 Pull requests are squash-merged, so the title becomes the commit message. Use the `type(scope): summary` form, for example `fix(board): keep the draft while typing`.
 
-Setup and test commands will be added here with the code.
+## Setup and tests
+
+You need Python 3.10 or newer. There is nothing to install.
+
+```sh
+python src/heimdl/server.py --db data/example.db
+python examples/demo_board.py --url http://127.0.0.1:4720   # in a second terminal
+```
+
+Run all tests from the repository root. They use temporary databases and local ports, and take about four minutes.
+
+```sh
+python -m unittest discover -s tests
+```
+
+One file, or one class:
+
+```sh
+python -m unittest discover -s tests -p test_core.py
+cd tests && python -m unittest test_core.Rules
+```
+
+The core and entry points must keep working without `src/heimdl/adapters/`; the adapter tests skip themselves when it is absent.

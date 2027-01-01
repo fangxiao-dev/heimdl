@@ -22,6 +22,14 @@
 
 The launcher starts the core and the configured adapters and restarts them when they fail. It sits on the adapter side, because it has to know which adapters exist.
 
+## Where the code is
+
+| Path in `src/heimdl/` | Layer |
+|---|---|
+| `core.py`, `wording.py` | Core. `wording.py` turns change rows into sentences |
+| `server.py`, `mcp_server.py`, `tb.py`, `client.py`, `web/` | Entry points |
+| `adapters/`, `run.py` | Adapters and the launcher |
+
 ## Direction of data
 
 - **The board is downstream.** It reads from session hosts and GitHub and never writes to them. An outside source does not need to know the board exists.

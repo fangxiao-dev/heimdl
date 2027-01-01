@@ -17,7 +17,7 @@
   <img alt="Heimdl 里名为 Checkout v2 的空间（示例数据为英文）。一件任务在问是否保留游客结账，给了两个选项并标出建议；下面进行中的任务带 PR 状态，等待中的任务收成一行，会话已结束的任务带一个小提示标志。" src="docs/images/board-light.png">
 </picture>
 
-> **状态：尚未发布。** 代码正在迁入这个仓库，现在还不能安装。进度见[迁移说明](docs/implementations/2027-01-01-initial-migration/README.md)（英文）。
+> **状态：预发布。** 进度见[迁移说明](docs/implementations/2027-01-01-initial-migration/README.md)（英文）。
 
 ## 谁做什么
 
@@ -42,6 +42,86 @@
 - **不绑定任何宿主。** agent 通过 MCP 或命令行接入，各宿主的支持放在小小的适配层里。
 
 它在你自己的电脑上运行，只用 Python 标准库和 SQLite，没有构建步骤。
+
+## 试一下
+
+只需要 Python 3.10 或更新版本，不用装任何包，也没有构建步骤。
+
+```sh
+git clone https://github.com/fangxiao-dev/heimdl
+cd heimdl
+python src/heimdl/server.py --port 4800 --db data/example.db
+```
+
+另开一个终端，在同一目录里填入虚构的示例数据：
+
+```sh
+python examples/demo_board.py --url http://127.0.0.1:4800
+```
+
+打开 <http://127.0.0.1:4800>。会话状态 5 分钟、PR 状态 30 分钟后过期，再运行一次脚本即可刷新。
+
+## 正式使用
+
+起一块空板，库在 `data/board.db`：
+
+```sh
+python src/heimdl/server.py
+```
+
+参数：`--port`（默认 4720）、`--db`、`--user`（你的答复记在哪个名字下，见下）、`--allow-origin`。
+
+服务只监听 `127.0.0.1`。要从手机访问，在前面放一条私有通道，并放行它的来源：`--allow-origin https://board.example.net`。
+
+**你的名字。** 页面上的答复和留言记在一个名字下，只有这个名字写的才当作你的话交给 agent。新板用 `user`。用 `--user` 或启动配置里的 `"user"` 改。以前私用版本留下的库，只能从页面上点选过的答复里认出名字；没有这种答复就要显式配置，否则以前的留言到不了 agent。
+
+## 接入 agent
+
+agent 通过 MCP 或命令行写板，服务要先开着。
+
+MCP，支持 stdio 服务器的宿主都行：
+
+```json
+{
+  "mcpServers": {
+    "heimdl": {
+      "command": "python",
+      "args": ["/path/to/heimdl/src/heimdl/mcp_server.py", "--by", "my-host"]
+    }
+  }
+}
+```
+
+Claude Code：
+
+```sh
+claude mcp add --scope user heimdl -- python /path/to/heimdl/src/heimdl/mcp_server.py --by claude-code
+```
+
+命令行：
+
+```sh
+python src/heimdl/tb.py --by proxy update '{"space": "官网", "intro": "公司新官网。"}'
+python src/heimdl/tb.py --by proxy task "官网" pages --title "写页面内容"
+python src/heimdl/tb.py --by proxy ask "官网" "用哪个域名？" --task pages --option "example.org" --option "example.net"
+python src/heimdl/tb.py brief
+```
+
+两者默认连 `http://127.0.0.1:4720`，换地址用 `--url` 或 `TB_URL`。六个 MCP 工具和全部命令见[接口说明](docs/specs/api.md)（英文）。
+
+## 可选：读取会话和 PR
+
+适配层上报会话和 PR 的实际状态，板子就能指出它和 agent 写的哪里对不上。把 `run.example.json` 复制成 `run.json`、改好，一条命令全部启动：
+
+```sh
+python src/heimdl/run.py --config run.json
+```
+
+- `github` 需要已登录的 [GitHub CLI](https://cli.github.com/)。
+- `claude_code` 读后台会话的状态。把登记名对到 job id，或把 `discover` 设为小时数，自动收进正在跑的会话。
+- `hermes` 上报 proxy 在聊天里问过的问题，读的是宿主上一个钩子写出的小文件。
+
+**会话摘要。** `claude_code` 可以让便宜的模型给每个会话写一句摘要。**默认关闭**。打开后，会话名和最近的消息会发给模型服务商。
 
 ## 文档
 

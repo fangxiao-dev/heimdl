@@ -1,0 +1,133 @@
+# API reference
+
+The field-level companion of [Interfaces](interfaces.md). Field values that a person reads (`text`, `status_text`, errors) are in Chinese, like the interface.
+
+## Conventions
+
+- Base address `http://127.0.0.1:4720`. Bodies are UTF-8 JSON; a `POST` needs `Content-Type: application/json`.
+- `Host` and `Origin` must be local, or the origin given with `--allow-origin`.
+- Every write takes `by`, the writer's name. Answers and messages written under the [user's name](#the-users-name) are the user's.
+- `waiters[]` names the agents that sent a heartbeat for a space in the last 30 seconds; `agent_waiting` is true when there is one.
+- A failure is `{"error": "..."}` with status 400 (bad argument or not allowed in this state), 403 (origin), 404 (no such thing) or 500.
+- Times are Unix seconds. Other paths serve the files in `web/`.
+
+### The user's name
+
+Set with `server.py --user`, or `"user"` in the launcher configuration. Without it, the server takes the name that has answered most decisions on the page in this database, and `user` for a new one. `GET /api/spaces` returns it as `user`; the page writes under it.
+
+## Writing
+
+A write returns what was stored. `update`, `ask`, `answer`, `done`, `claim` and `release` also return `wrote` (the change rows recorded: `[seq, kind, ref, field]`) and `mismatches` for that space, or `mismatches_unavailable: true` if they could not be read.
+
+| Endpoint | Arguments |
+|---|---|
+| `POST /api/update` | `by space`, and any of `intro summary project_dir links new_name tasks[] messages[{task, text}]`. A new space needs `intro` |
+| `POST /api/ask` | `by space question`; `task background options[] suggestion session` |
+| `POST /api/answer` | `by id`; `choice note via` (`page` or `chat`), `result session` |
+| `POST /api/message` | `by space text`; `task` |
+| `POST /api/inbox` | `by`; `space session mine new_only hints`. Returns `decisions messages read_only` |
+| `POST /api/done` | `by id result`; `withdraw`, `revised` (required when the answer was revised) |
+| `POST /api/claim`, `POST /api/release` | `by session space` |
+| `POST /api/heartbeat` | `by`; `space session`. Marks someone as listening for 30 seconds |
+| `POST /api/settings` | `by`; `digest_enabled` (boolean), `digest_interval` (60 to 3600 seconds) |
+| `POST /api/facts/sessions` | `by sessions[{name, state, question, detail, ref, cwd, link, error, updated_at, children, discovered}]` |
+| `POST /api/facts/prs` | `by prs[{url, state, ci, title, error, review, mergeable}]` |
+| `POST /api/facts/digest` | `by available results[]` |
+
+### Task fields
+
+`key` (required), `title` (required for a new task), `status`, `next`, `waiting_on`, `state` (`active planned paused done`), `group`, `stage` (at most 12 characters), and the lists `waits_for`, `sessions`, `prs`, `related`. Sending a list replaces it; `add_<name>` and `remove_<name>` change one entry. Only the fields sent are changed, and one request succeeds or fails as a whole.
+
+## Reading
+
+| Endpoint | Returns |
+|---|---|
+| `GET /api/spaces` | Home. `spaces[]` in display order, `unassigned[]`, `digest`, `user`, `cursor`, `now` |
+| `GET /api/space?name=` | One space: its fields, `owner`, `tasks[]`, `decisions[]` and `loose_messages[]` not tied to a task, `groups[]`, `queued[]`, `tucked`, `graph`, `session_mismatches[]`, `unassigned[]`, `pending_count`, `waiters`, `agent_waiting`, `updated_at`, `updated_by`, `cursor` |
+| `GET /api/task?space=&task=` | A task card with all its decisions and messages, `related_tasks` and the latest 50 `changes` |
+| `GET /api/brief[?space=]` | A short overview for agents: unfinished `tasks`, open `decisions` and `messages`, `spaces` with `owner`, `mismatches`, `hints`, `cursor`, and `closed` keys when one space is asked for |
+| `GET /api/changes?since=` | Up to 500 changes after a cursor, each with a readable `text`, and the new `cursor` |
+| `GET /api/prs`, `GET /api/watched` | For adapters: links to read, and session names to keep watching |
+| `GET /api/digest` | For the digest: switch, interval and where each session stands |
+
+### Task card
+
+The stored task fields (including `closed_at`, `updated_at`, `updated_by`) plus:
+
+- `display_state`: `running waiting stalled planned paused done`. The rules are in [Tasks and dependencies](tasks-and-dependencies.md#displayed-state).
+- `decisions[]`, `messages[]`: not yet processed.
+- `facts[]`: one per bound session: `name state question waiting detail error read_at updated_at link reply`, `progress_at` (when the session last moved), and `doing` (titles of the running tasks it is on).
+- `pr_facts[]`: `url state ci title error read_at review conflict`. `state` is `open draft merged closed unread unreadable`; `ci` is `failed pending incomplete passed none` or empty.
+- `waits[{key, title, done}]`, `ready`, `passed[]`, `unknown[]`, `blocks`: see [Waiting](tasks-and-dependencies.md#waiting).
+- `pr_refs[]`: pull request links named in the task's text.
+- `mismatches[]`, `pending`, `folded`, `changed_at`, `seq`.
+
+### Space layout
+
+- `groups[{name, tasks[], closed[], done, total}]` lists task keys in display order. `queued[]` holds planned and paused tasks that need nothing.
+- `tucked` maps the key of a waiting task that may be folded away to a short name of what it waits for.
+- `graph` is the dependency view of unfinished tasks: `columns[[key]]` by longest path, `edges[[before, after]]`, `outside[]` (nothing on the board before it, but waiting on something else), `lone[]` (no edges at all), `held` (task → titles of paused tasks it waits on, directly or not), `loops[]`, and `done` (count).
+
+### Decisions and messages
+
+A decision: `id` (`d1`) `space task question background options suggestion session choice note via answered_at answered_by revised seen_at seen_by done_at done_by result status status_text unseen_overdue copy_text created_at created_by asking`. `asking` is the question the named session was showing for this decision. `status` is `open saved seen processed withdrawn`. A message: `id` (`m1`) `space task text by at` with the same status fields; a message from an agent has status `note`.
+
+### Mismatches
+
+`{space, session, kind, loud, text, tasks[]}`. `loud` ones are shown prominently to the user.
+
+| `kind` | Meaning |
+|---|---|
+| `waiting_unasked` | A session is waiting and no decision covers its question |
+| `maybe_lost` | The user answered, and the session still shows the old question after 10 minutes |
+| `unattached` | A live session belongs to no task |
+| `ended` | An active task whose sessions have all stopped |
+| `hanging` | An active task still lists a stopped session beside a live one |
+| `card_behind`, `both_quiet` | A session moved on, or it and its task have been still, for two hours |
+| `card_idle` | An active task with no session has not been written for four hours |
+| `stage_done`, `stage_bare_wait`, `stale_wait` | The stage says finished, waiting for nothing named, or working while a wait remains |
+| `prs_merged` | Every pull request is merged or closed and the task was not written since |
+| `waits_done`, `wait_unknown` | A prerequisite has arrived, or what is waited for cannot be told |
+| `unreadable` | A bound session cannot be read |
+
+## MCP
+
+`server.py` must be running. Start `mcp_server.py` with `--url`, `--by` (writer name) and `--session` (this session's registered name; remembered after a claim).
+
+| Tool | Arguments |
+|---|---|
+| `board_status` | `space task since` |
+| `board_update` | `space intro summary project_dir links new_name tasks messages by` |
+| `board_ask` | `space task question background options suggestion session by` |
+| `board_inbox` | `space session by`. Without `space`, only the spaces this session claimed |
+| `board_resolve` | `id result chat_words withdraw revised by` |
+| `board_claim` | `space session release by` |
+
+Write tools return `ok` with the id or fields that changed, and `mismatches` when the space has any. `board_status` without `since` returns the overview and a `cursor`; with `since` it returns other writers' changes (the last per field), `own` (what this process wrote, names only), `open` items, `mismatches` and the next `cursor`.
+
+## Command line
+
+`python src/heimdl/tb.py [--url U] [--by NAME] [--me SESSION] <command>`. `TB_URL`, `TB_BY` and `TB_SESSION` stand in for the options.
+
+| Command | Purpose |
+|---|---|
+| `brief [space]`, `show <space> [task]`, `changes --since N` | Read |
+| `update <json or ->`, `task <space> <key> [--title --status --next --stage --state --group --waiting-on ...]` | Write tasks. Lists: `--session --pr --related --waits-for`, each with `--add-` and `--remove-` forms |
+| `ask <space> <question> [--task --background --option --suggestion --session]` | Ask the user |
+| `inbox [--space]`, `done <id> <result>`, `chat <id> <words> [--result]` | Handle answers. With neither `--space` nor `--me`, `inbox` only reads. With `--space` alone it collects under the writer name, which marks the items seen unless another session holds the space |
+| `claim <space> <session>`, `release <space> <session>` | Responsibility for a space |
+| `wait --me SESSION [--space X] [--hints]` | Block until an uncollected answer or message arrives, print it, exit 0 |
+
+## Session digest
+
+Off by default. See [Facts and mismatches](facts-and-mismatches.md#digest-optional). The model and endpoint come from `digest` in the launcher configuration; the key comes from the `DEEPSEEK_API_KEY` environment variable or `~/.claude/secrets/deepseek.key` and is never stored or logged.
+
+## Launcher configuration
+
+`port`, `db` (relative to the configuration file; default `data/board.db` in the repository), `user`, `allow_origin`, `digest{model, endpoint}` and `adapters`:
+
+| Adapter | Settings |
+|---|---|
+| `claude_code` | `sessions` (registered name → job id), `interval` (seconds, default 30, under 300), `discover` (hours, default 24, 0 to switch off), `jobs_dir` |
+| `github` | `interval` (seconds, default 300) |
+| `hermes` | `file`, `interval`. The file holds an object such as `{"name": "my-proxy", "question": "", "at": 1700000000}` (`at` in Unix seconds), written by a hook after each reply; an empty `question` means it asked nothing |
