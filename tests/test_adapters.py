@@ -2,6 +2,7 @@
 import json
 import os
 import queue
+import re
 import socket
 import sqlite3
 import subprocess
@@ -468,7 +469,7 @@ class Run(unittest.TestCase):
         self.url = f"http://127.0.0.1:{self.port}"
         self.config = self.root / "run.json"
         self.write({"ctl-a": "aaa"})
-        self.lines, self.pids = queue.Queue(), {}
+        self.lines, self.pids, self.output = queue.Queue(), {}, []     # output：启动器和子进程打的全部
 
     def write(self, sessions):
         self.config.write_text(json.dumps({"port": self.port, "db": "board.db", "adapters": {"claude_code": {
@@ -481,9 +482,14 @@ class Run(unittest.TestCase):
         process = subprocess.Popen([sys.executable, "-u", str(APP / "run.py"), "--config", str(self.config),
                                     "--poll", "0.2"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
                                    start_new_session=True)      # 独占一个进程组（Windows 上忽略），清理时整组收
-        reader = threading.Thread(target=lambda: [self.lines.put(l.decode("utf-8", "replace"))
-                                                  for l in process.stdout], daemon=True)
+        def read():
+            for raw in process.stdout:
+                self.output.append(raw.decode("utf-8", "replace"))
+                self.lines.put(self.output[-1])
+
+        reader = threading.Thread(target=read, daemon=True)
         reader.start()
+        self.process = process
 
         def cleanup():
             if process.poll() is None:
@@ -507,10 +513,14 @@ class Run(unittest.TestCase):
                 line = self.lines.get(timeout=1)
             except queue.Empty:
                 continue
-            if line.startswith(f"启动 {name} pid="):
-                self.pids[name] = int(line.strip().rsplit("=", 1)[1])
+            found = re.search(rf"启动 {name} pid=(\d+)", line)     # 子进程的输出可能和这一行粘在一起
+            if found:
+                self.pids[name] = int(found[1])
                 return self.pids[name]
-        self.fail(f"没等到 {name} 启动")
+        self.fail(f"没等到 {name} 启动。{self.said()}")
+
+    def said(self):
+        return f"启动器退出码 {self.process.poll()}（None 是还在跑），输出：\n{''.join(self.output)}"
 
     def names(self, want):
         deadline = time.time() + 30
@@ -520,7 +530,7 @@ class Run(unittest.TestCase):
             except client.BoardError:
                 got = None
             if got == want or time.time() > deadline:
-                return self.assertEqual(got, want)
+                return self.assertEqual(got, want, self.said())
             time.sleep(0.2)
 
     def gone(self, pids):

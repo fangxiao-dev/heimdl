@@ -5,6 +5,7 @@ import argparse
 import inspect
 import json
 import os
+import socketserver
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -47,6 +48,11 @@ class Server(ThreadingHTTPServer):
     daemon_threads = True
     # Windows 上开着地址复用会让第二个进程也绑得上同一端口
     allow_reuse_address = os.name != "nt"
+
+    def server_bind(self):
+        # 不走 HTTPServer 的版本：它会反查主机名，有些 Mac 上要卡 35 秒，期间端口还没开始监听
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
 
 def make_server(db_path, port: int = DEFAULT_PORT, allow_origin: str | None = None,

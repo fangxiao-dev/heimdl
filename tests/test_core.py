@@ -1228,6 +1228,11 @@ class Quiet(Base):
 
 
 class Service(Base):
+    def test_starting_the_server_looks_no_name_up(self):
+        # 反查在有些 Mac 上要 35 秒，启动器等 20 秒就放弃了
+        with mock.patch("socket.getfqdn", side_effect=AssertionError("启动时反查了主机名")):
+            make_server(self.db, 0).server_close()
+
     def setUp(self):
         super().setUp()
         server = make_server(self.db, 0)
