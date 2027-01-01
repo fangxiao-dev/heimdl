@@ -765,10 +765,15 @@ function depNode(t, space, shared, G) {
   const kind = asking ? 'need' : st.card.length || st.lost.length ? 'bad' : dsKind(t);
   /* “等谁”照图里的线写，和画出来的一一对应；有结果的那句、外部的事跟在后面 */
   const before = G.edges.filter(([, c]) => c === t.key).map(([p]) => p), titles = new Map(S.space[space].tasks.map((x) => [x.key, x.title]));
-  const side = before.length
-    ? h('span', null, '等 ', before.map((p, i) => [i > 0 && '、', h('button', { class: 'who', type: 'button', 'data-focus': 'who:' + t.key + ':' + p, onclick: () => go({ space, task: p }) }, titles.get(p))]),
-      [waitResult(t), outside(t)].filter(Boolean).map((x) => h('span', { class: 'ext' }, '，' + x)))
-    : whoNode(t, space) || (t.stage || '').trim() || waitLabel(t);
+  const name = (p) => h('button', { class: 'who', type: 'button', 'data-focus': 'who:' + t.key + ':' + p, onclick: () => go({ space, task: p }) }, titles.get(p));
+  const more = [waitResult(t), outside(t)].filter(Boolean);      // 板外的事画不出线，不能跟着任务名一起被截掉
+  let side;
+  if (!before.length) side = whoNode(t, space) || (t.stage || '').trim() || waitLabel(t);
+  else if (!WIDE.matches) side = h('span', null, '等 ', before.map((p, i) => [i > 0 && '、', name(p)]), more.map((x) => h('span', { class: 'ext' }, '，' + x)));
+  const short = before.length && WIDE.matches ? [      // 有连线时只占一行；全部名字在任务详情里
+    h('div', { class: 'nr one', title: '等 ' + before.map((p) => titles.get(p)).join('、') }, h('span', null, '等'), name(before[0]),
+      before.length > 1 && h('button', { class: 'who n', type: 'button', 'data-focus': 'more:' + t.key, 'aria-label': '共等 ' + before.length + ' 件，打开「' + t.title + '」看全部', onclick: () => go({ space, task: t.key }) }, '等 ' + before.length + ' 件')),
+    more.length > 0 && h('div', { class: 'nr ext' }, more.join('，'))] : null;
   return h('div', { class: 'node' + (held || t.state === 'paused' ? ' held' : ''), 'data-node': t.key, tabindex: '0', role: 'group', 'aria-label': t.title, 'data-focus': 'node:' + t.key },
     h('div', { class: 'nh' }, stIcon(kind), h('button', { class: 'tt', type: 'button', 'data-focus': 'row:' + t.key, onclick: () => go({ space, task: t.key }) }, t.title),
       isNew(tkey(space, t.key), t.seq) && newDot()),
@@ -778,13 +783,13 @@ function depNode(t, space, shared, G) {
       held && h('span', { class: 'ntag strong' }, '上游搁置：' + held.join('、')),
       G.loops.includes(t.key) && h('span', { class: 'ntag bad' }, '互相等'),
       (t.unknown || []).length > 0 && h('span', { class: 'ntag bad' }, '认不出在等哪件')),
-    side && h('div', { class: 'nr' }, side),
+    side && h('div', { class: 'nr' }, side), short,
     st.late.map((m) => h('div', { class: 'late' }, h('p', { class: 'say' }, m.text), stateNodes(m))),
     st.lost.map(factLine), mmNode(st.card));
 }
 const depSig = (t, space, shared, G) => JSON.stringify([t.title, t.state, t.display_state, t.stage, waitText(t), t.waits, t.waits_for, t.ready, t.passed, t.unknown, t.blocks, t.group,
   prSig(t), (t.decisions || []).map((d) => d.status), (t.messages || []).filter((m) => m.unseen_overdue).map((m) => [m.id, mem.copied[m.id] ? 1 : 0]), t.mismatches, shared.map((m) => [m.text, isLoud(m)]), t.facts.filter(lostFact).map((f) => [f.name, f.reply]),
-  G.held[t.key], G.loops.includes(t.key), isNew(tkey(space, t.key), t.seq)]);
+  G.held[t.key], G.loops.includes(t.key), isNew(tkey(space, t.key), t.seq), WIDE.matches]);
 /* 从一张卡沿着线能走到的全部卡 */
 function walk(G, from, up) {
   const seen = new Set(), stack = [from];
@@ -834,10 +839,25 @@ function drawEdges() {
     svg.append(path);
   }
 }
+/* 哪一头还有内容就在哪一头加渐变；整张图放不下时在上面说一声（放得下时步数照旧写在下面） */
+function depEnds() {
+  const root = document.querySelector('.dep'), G = graphNow();
+  if (!root || !G) return;
+  const b = root.querySelector('.dep-board'), left = b.scrollLeft > 1, right = b.scrollWidth - b.clientWidth - b.scrollLeft > 1;
+  root.querySelector('.dep-frame').classList.toggle('more-left', left);
+  root.querySelector('.dep-frame').classList.toggle('more-right', right);
+  const steps = G.columns.length ? '最长 ' + G.columns.length + ' 步' : '还没有任务之间的依赖';
+  root.querySelector('.dep-hint').textContent = left || right ? steps + ' · ' + (right ? '向右滚动看后面' : '向左滚动看前面') : '';
+  root.querySelector('.dep-foot').textContent = [!(left || right) && steps, G.done && '已收口 ' + G.done + ' 件不画'].filter(Boolean).join(' · ');
+}
 /* 容器只建一次，换卡不换容器：横向滚动和选中都留着 */
 function depShell() {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  const root = h('section', { class: 'dep', 'aria-label': '依赖' }, h('div', { class: 'dep-board' }, svg, h('div', { class: 'dep-cols' })), h('p', { class: 'dep-foot' }), h('div', { class: 'dep-rest' }));
+  const board = h('div', { class: 'dep-board' }, svg, h('div', { class: 'dep-cols' }));
+  board.addEventListener('scroll', depEnds, { passive: true });
+  const sized = new ResizeObserver(depEnds);      // 窗口缩放、字体到位、详情关掉后滚动条回来，都只看图的尺寸
+  sized.observe(board); sized.observe(board.lastElementChild);
+  const root = h('section', { class: 'dep', 'aria-label': '依赖' }, h('p', { class: 'dep-hint' }), h('div', { class: 'dep-frame' }, board), h('p', { class: 'dep-foot' }), h('div', { class: 'dep-rest' }));
   const nodeOf = (e) => e.target.closest('.node');
   const hover = (k) => { if (k !== mem.hov) { mem.hov = k; paintDeps(); } };
   root.addEventListener('click', (e) => {
@@ -852,6 +872,8 @@ function depShell() {
   root.addEventListener('pointerleave', () => hover(null));
   root.addEventListener('focusin', (e) => { if (e.target.classList.contains('node') && e.target.matches(':focus-visible')) hover(e.target.dataset.node); });
   root.addEventListener('focusout', (e) => { if (!root.contains(e.relatedTarget)) hover(null); });
+  /* 露出一半的卡浏览器不会自己滚过去。只认 Tab：刷新重建时归还焦点不该把图拽走 */
+  root.addEventListener('keyup', (e) => { if (e.key === 'Tab' && nodeOf(e)) nodeOf(e).scrollIntoView({ block: 'nearest', inline: 'nearest' }); });
   return root;
 }
 function renderDeps(space, sp) {
@@ -862,6 +884,7 @@ function renderDeps(space, sp) {
   if (gone(mem.sel)) mem.sel = null;
   if (gone(mem.hov)) mem.hov = null;
   const active = document.activeElement, focused = active && root.contains(active) ? active.getAttribute('data-focus') : null;
+  const focusedAt = focused && active.closest('.node') && active.closest('.node').dataset.node;
   const node = (k) => { const t = byKey.get(k), shared = sharedOf(sp, k); return { key: 'n:' + k, sig: depSig(t, space, shared, G), build: () => depNode(t, space, shared, G) }; };
   const head = (key, text, n) => ({ key, sig: text + n, build: () => h('h2', { class: 'dep-h' }, text, h('span', null, n)) });
   mount(cols, G.columns.map((col, i) => ({ key: 'c' + i, sig: 'col', build: () => h('div', { class: 'dep-col' }) })));
@@ -873,7 +896,6 @@ function renderDeps(space, sp) {
     });
     mount(cols.querySelector(':scope > [data-key="c' + i + '"]'), items);
   });
-  root.querySelector('.dep-foot').textContent = [G.columns.length ? '最长 ' + G.columns.length + ' 步' : '还没有任务之间的依赖', G.done && '已收口 ' + G.done + ' 件不画'].filter(Boolean).join(' · ');
   /* 上下游都没有的单独收着；要他定、得他出面的摊在外面 */
   const lone = G.lone.map((k) => byKey.get(k)), urgent = lone.filter((t) => rowState(t, sharedOf(sp, t.key)).full), calm = lone.filter((t) => !urgent.includes(t));
   const open = mem.loneOpen.has(space) || calm.some((t) => t.key === mem.sel);
@@ -884,8 +906,11 @@ function renderDeps(space, sp) {
       h('b', null, '没有依赖 ' + calm.length + ' 件：'), calm.map((t, i) => h('span', null, t.title, i < calm.length - 1 && '；')), h('span', { class: 'chev', 'aria-hidden': 'true' }))) },
     open && calm.length && grid('c')].filter(Boolean));
   for (const [key, list] of [['u', urgent], ['c', calm]]) { const e = rest.querySelector(':scope > [data-key="' + key + '"]'); if (e) mount(e, list.map((t) => node(t.key))); }
-  if (focused && !root.contains(document.activeElement)) { const e = root.querySelector('[data-focus="' + CSS.escape(focused) + '"]'); if (e) e.focus({ preventScroll: true }); }
-  drawEdges(); paintDeps();
+  if (focused && !root.contains(document.activeElement)) {      // 原来那个按钮没了（写法换了、前置少了）：落在这张卡上
+    const e = root.querySelector('[data-focus="' + CSS.escape(focused) + '"]') || (focusedAt && root.querySelector('[data-node="' + CSS.escape(focusedAt) + '"]'));
+    if (e) e.focus({ preventScroll: true });
+  }
+  drawEdges(); paintDeps(); depEnds();
   /* 选中的卡刷新后换了列：滚回视野里 */
   const at = mem.sel ? G.columns.findIndex((c) => c.includes(mem.sel)) : null;
   if (mem.sel && mem.selCol != null && at !== mem.selCol) { const e = root.querySelector('[data-node="' + CSS.escape(mem.sel) + '"]'); if (e) e.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
@@ -1130,6 +1155,8 @@ function buildDrawer(r, t) {
     t.next && h('p', { class: 'nn' }, mark('→'), sr('下一步：'), h('span', null, t.next)),
     wait && h('p', { class: 'nw' }, h('i', { 'aria-hidden': 'true' }, icon('hourglass')), sr('在等：'), h('span', null, wait))));
   const rel = (t.related_tasks || []).filter((o) => !openWaits(t).some((w) => w.key === o.key));      // “在等”里点过名的不重复
+  /* 点名的 PR 合了、任务还没收口的前置：“在等”不列，依赖图上还画着线，这里要点得到 */
+  for (const w of t.waits || []) if (w.done && !rel.some((o) => o.key === w.key) && ((S.space[r.space] || {}).tasks || []).some((x) => x.key === w.key && x.state !== 'done')) rel.push(w);
   sec('关联任务', rel.length > 0 && h('div', { class: 'rel' }, rel.map((o) => h('button', { type: 'button', onclick: () => go({ space: r.space, task: o.key }) }, o.title))));
   const mk = r.space + '/' + r.task;
   const allDone = mem.moreDone.has(mk);
@@ -1248,6 +1275,7 @@ $('#gear').append(icon('gear'));
 $('#gear').addEventListener('click', () => setSettings(!mem.settingsOpen));
 window.addEventListener('popstate', onRoute);
 window.addEventListener('resize', () => { drawEdges(); paintDeps(); });
+WIDE.addEventListener('change', () => render());      // 过了 900px，卡上“等谁”的写法要换
 if (document.fonts) document.fonts.ready.then(() => { drawEdges(); paintDeps(); });
 window.addEventListener('hashchange', () => { if (!history.state) history.replaceState({ d: 0 }, ''); onRoute(); });
 window.addEventListener('pagehide', saveCursor);
