@@ -13,11 +13,11 @@
 在页面上答复，agent 会取走。支持 MCP 的 agent 都能用。目前能自动读取 Claude Code 的会话状态，其他宿主可以加适配。
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/board-dark.png">
-  <img alt="Heimdl 里名为 Checkout v2 的空间（示例数据为英文）。一件任务在问是否保留游客结账，给了两个选项并标出建议；下面进行中的任务带 PR 状态，等待中的任务收成一行，会话已结束的任务带一个小提示标志。" src="docs/images/board-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/board-dark.zh-CN.png">
+  <img alt="Heimdl 里名为 Checkout v2 的空间（示例数据为英文）。一件任务在问是否保留游客结账，给了两个选项并标出建议；下面进行中的任务带 PR 状态，等待中的任务收成一行，会话已结束的任务带一个小提示标志。" src="docs/images/board-light.zh-CN.png">
 </picture>
 
-> **状态：预发布。** 进度见[迁移说明](docs/implementations/2027-01-01-initial-migration/README.md)（英文）。
+> **状态：预发布。** 克隆下来就能用，还没有发过版本。
 
 ## 谁做什么
 
@@ -50,7 +50,7 @@
 ```sh
 git clone https://github.com/fangxiao-dev/heimdl
 cd heimdl
-python src/heimdl/server.py --port 4800 --db data/example.db
+python src/heimdl/server.py --port 4800 --db data/example.db --lang zh
 ```
 
 另开一个终端，在同一目录里填入虚构的示例数据：
@@ -66,10 +66,10 @@ python examples/demo_board.py --url http://127.0.0.1:4800
 起一块空板，库在 `data/board.db`：
 
 ```sh
-python src/heimdl/server.py
+python src/heimdl/server.py --lang zh
 ```
 
-参数：`--port`（默认 4720）、`--db`、`--user`（你的答复记在哪个名字下，见下）、`--allow-origin`。
+参数：`--port`（默认 4720）、`--db`、`--lang`（`zh` 或 `en`，默认 `en`）、`--user`（你的答复记在哪个名字下，见下）、`--allow-origin`。用启动器时，在它的配置里写 `"lang"`。
 
 服务只监听 `127.0.0.1`。要从手机访问，在前面放一条私有通道，并放行它的来源：`--allow-origin https://board.example.net`。
 
@@ -125,7 +125,7 @@ python src/heimdl/run.py --config run.json
 
 ## 文档
 
-从[文档地图](docs/README.md)开始（英文）。界面目前是中文，英文以后再加。
+从[文档地图](docs/README.md)开始（英文）。页面有中文和英文两种。只给 agent 看的话（比如工具说明）目前仍是中文。
 
 ## 名字的由来
 

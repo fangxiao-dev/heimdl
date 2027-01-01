@@ -11,8 +11,10 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import texts  # noqa: E402
 from adapters import digest  # noqa: E402
 from client import DEFAULT_URL, BoardError, call  # noqa: E402
+from texts import t  # noqa: E402
 
 TAIL = 4 * 1024 * 1024
 _MESSAGES: dict = {}    # 记录路径 → ((修改时间, 大小), 消息)
@@ -154,7 +156,7 @@ def translate(name: str, job: Path) -> dict:
         elif state == "failed":
             unified = "failed"
         else:
-            raise ValueError(f"不认识的 state：{state}")
+            raise ValueError(t("adapter.badState", state=state))
         question = ""
         if unified == "waiting":
             question = data.get("needs") or data.get("detail") or ""
@@ -172,7 +174,7 @@ def translate(name: str, job: Path) -> dict:
             "children": int(flight.get("tasks") or 0) + int(flight.get("queued") or 0),
         }
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
-        return {"name": name, "state": "unreadable", "error": f"读不到 {job.name}：{type(exc).__name__}: {exc}"[:300]}
+        return {"name": name, "state": "unreadable", "error": t("adapter.cannotReadJob", what=job.name, why=f"{type(exc).__name__}: {exc}")[:300]}
 
 
 def discover(jobs: Path, mapped: dict, hours: float, watched: dict) -> list[dict]:
@@ -227,7 +229,9 @@ def main(argv=None) -> int:
     parser.add_argument("--watch", type=float, default=0, metavar="秒", help="每隔多少秒再报一次（核心 300 秒视为过期）")
     parser.add_argument("--digest-model", default=digest.MODEL)
     parser.add_argument("--digest-endpoint", default=digest.ENDPOINT)
+    parser.add_argument("--lang", choices=texts.LANGS, help="报到页面上的话用什么语言，默认 en")
     args = parser.parse_args(argv)
+    texts.DEFAULT_LANG = args.lang or texts.DEFAULT_LANG
     sys.stdout.reconfigure(encoding="utf-8")
     sys.stderr.reconfigure(encoding="utf-8")
     if any("=" not in item for item in args.map):

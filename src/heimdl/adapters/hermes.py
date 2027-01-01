@@ -12,7 +12,9 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import texts  # noqa: E402
 from client import DEFAULT_URL, BoardError, call  # noqa: E402
+from texts import t  # noqa: E402
 
 
 _names: dict[Path, str] = {}       # 读不到时沿用上次从这个文件读到的名字
@@ -30,7 +32,7 @@ def fact(url: str, path: Path, covered: set | None = None) -> dict | None:
     except FileNotFoundError:
         return None
     except (OSError, ValueError, KeyError, TypeError) as exc:
-        return {"name": _names.get(path, "proxy"), "state": "unreadable", "error": f"读不到：{exc}"[:300]}
+        return {"name": _names.get(path, "proxy"), "state": "unreadable", "error": t("adapter.cannotRead", why=exc)[:300]}
     _names[path] = name
     if question and ((name, at) in covered or on_board(url, name, at)):
         covered.add((name, at))
@@ -65,7 +67,9 @@ def main(argv=None) -> int:
     parser.add_argument("--url", default=DEFAULT_URL)
     parser.add_argument("--file", type=Path, required=True)
     parser.add_argument("--watch", type=float, default=0, metavar="秒")
+    parser.add_argument("--lang", choices=texts.LANGS, help="报到页面上的话用什么语言，默认 en")
     args = parser.parse_args(argv)
+    texts.DEFAULT_LANG = args.lang or texts.DEFAULT_LANG
     sys.stderr.reconfigure(encoding="utf-8")
     covered = set()
     while True:

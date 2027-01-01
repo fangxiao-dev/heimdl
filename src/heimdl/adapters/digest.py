@@ -13,7 +13,9 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import texts  # noqa: E402
 from client import BoardError, call  # noqa: E402
+from texts import t  # noqa: E402
 
 MODEL = "deepseek-v4-flash"
 ENDPOINT = "https://api.deepseek.com/anthropic/v1/messages"
@@ -82,18 +84,30 @@ def clip(text: str) -> str:
     return text if len(text) <= CLIP else text[:HEAD] + "…" + text[HEAD + 1 - CLIP:]
 
 
+# 页面是英文时，把提示里关于用哪种语言、多长的三处换掉；两种要求不能同时留着
+ENGLISH = (("summary 用中文不超过 60 字", "summary 用英文不超过 40 个单词"), ("超过 60 字必须压缩", "超过 40 个单词必须压缩"),
+           ("attention 不超过 25 个汉字", "attention 用英文，不超过 15 个单词"))
+
+
+def system_prompt() -> str:
+    prompt = SYSTEM
+    for chinese, english in ENGLISH if texts.DEFAULT_LANG == "en" else ():
+        prompt = prompt.replace(chinese, english)
+    return prompt
+
+
 def ask_model(key: str, messages: list, name: str, model: str = MODEL, endpoint: str = ENDPOINT,
               pending: str = "") -> dict:
     """{summary, hint, kind, usage: {in, out}}；失败抛 DigestError。"""
     if not endpoint.startswith("https://") and urlsplit(endpoint).hostname not in ("127.0.0.1", "localhost"):
-        raise DigestError("接口地址要用 https")
+        raise DigestError(t("adapter.httpsOnly"))
     payload = {"title": name, "scope": f"最近最多{KEEP}条消息", "events": [
         {"kind": m["role"], "text": clip(m["text"]), "time": m["time"]} for m in messages[-KEEP:]]}
     if pending:
         payload["pending"] = pending
     # 开着思考但用最低档；上限要同时容下思考和答案
     body = {"model": model, "max_tokens": 1500, "thinking": {"type": "enabled"}, "reasoning_effort": "low",
-            "system": SYSTEM, "messages": [{"role": "user", "content": json.dumps(payload, ensure_ascii=False)}]}
+            "system": system_prompt(), "messages": [{"role": "user", "content": json.dumps(payload, ensure_ascii=False)}]}
     try:
         request = urllib.request.Request(
             endpoint, data=json.dumps(body).encode("utf-8"), method="POST",
@@ -102,9 +116,9 @@ def ask_model(key: str, messages: list, name: str, model: str = MODEL, endpoint:
             data = json.loads(response.read(1024 * 1024))
     except urllib.error.HTTPError as exc:
         exc.close()
-        raise DigestError(f"模型接口返回 {exc.code}") from None
+        raise DigestError(t("adapter.modelStatus", code=exc.code)) from None
     except Exception as exc:    # 异常文字里可能带着请求头，只报类型
-        raise DigestError(f"调用模型失败（{type(exc).__name__}）") from None
+        raise DigestError(t("adapter.modelFailed", why=type(exc).__name__)) from None
     usage = {}
     try:
         used = data.get("usage") or {}
@@ -114,16 +128,15 @@ def ask_model(key: str, messages: list, name: str, model: str = MODEL, endpoint:
         text = "".join(b.get("text", "") for b in data.get("content", []) if isinstance(b, dict))
         start, end = text.find("{"), text.rfind("}")
         if start < 0 or end <= start:
-            raise DigestError("模型思考占满输出上限，没给出结果" if data.get("stop_reason") == "max_tokens"
-                              else "模型没有返回 JSON", usage)
+            raise DigestError(t("adapter.modelFull" if data.get("stop_reason") == "max_tokens" else "adapter.modelNoJson"), usage)
         result = json.loads(text[start:end + 1])
         summary = " ".join(str(result["summary"]).split())[:400]
         hint, kind = result.get("attention"), result.get("kind")
-        hint = " ".join(hint.split())[:60] if isinstance(hint, str) else ""
+        hint = " ".join(hint.split())[:120 if texts.DEFAULT_LANG == "en" else 60] if isinstance(hint, str) else ""
         if not hint or kind not in KINDS:
             hint = kind = ""
     except (ValueError, KeyError, TypeError, AttributeError):
-        raise DigestError("模型返回的内容解析不了", usage) from None
+        raise DigestError(t("adapter.modelBad"), usage) from None
     return {"summary": summary, "hint": hint, "kind": kind, "usage": usage}
 
 
@@ -175,6 +188,6 @@ def run_round(url: str, sessions: list, read_messages, model: str = MODEL, endpo
             except DigestError as exc:
                 report({"session": name, "error": str(exc), "usage": exc.usage})
             except Exception as exc:    # 也要记下失败，否则下一轮马上又调
-                report({"session": name, "error": f"摘要内部错误（{type(exc).__name__}）"})
+                report({"session": name, "error": t("adapter.digestError", why=type(exc).__name__)})
     except BoardError as exc:
         print(f"摘要上报失败：{exc}", file=sys.stderr, flush=True)

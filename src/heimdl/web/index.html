@@ -1,15 +1,15 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8">
+<html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<title>任务总览</title>
+<title>Heimdl</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
 <header class="top">
-  <div class="brand"><span class="logo"><i></i><i></i><i></i></span>任务总览</div>
-  <button id="gear" class="gear hidden" type="button" aria-label="机器摘要设置" aria-expanded="false" aria-controls="setp"></button>
+  <div class="brand"><span class="logo"><i></i><i></i><i></i></span><span id="brand"></span></div>
+  <button id="gear" class="gear hidden" type="button" aria-expanded="false" aria-controls="setp"></button>
 </header>
 <div id="bars">
   <div id="banner" role="status" aria-live="polite"></div>
@@ -25,7 +25,7 @@
   <div id="foot"></div>
 </main>
 <div id="scrim"></div>
-<aside id="drawer" role="dialog" aria-label="任务详情" aria-hidden="true"></aside>
-<div id="setp" class="setp hidden" role="dialog" aria-label="机器摘要设置"></div>
+<aside id="drawer" role="dialog" aria-hidden="true"></aside>
+<div id="setp" class="setp hidden" role="dialog"></div>
 <script src="app.js"></script>
 </body></html>

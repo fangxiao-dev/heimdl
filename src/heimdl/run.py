@@ -14,6 +14,8 @@ import sys
 import time
 from pathlib import Path
 
+import texts
+
 ROOT = Path(__file__).resolve().parent
 
 
@@ -30,6 +32,11 @@ def load(config_path: Path) -> dict[str, list[str]]:
         core += ["--allow-origin", config["allow_origin"]]
     if config.get("user"):
         core += ["--user", config["user"]]
+    lang = config.get("lang")
+    if lang:
+        if lang not in texts.LANGS:
+            raise ValueError(f"lang 只能是 {'、'.join(texts.LANGS)}")
+        core += ["--lang", lang]
     commands = {"core": core}
     digest = config.get("digest") or {}
     for name, options in (config.get("adapters") or {}).items():
@@ -38,6 +45,8 @@ def load(config_path: Path) -> dict[str, list[str]]:
         if not interval > 0:
             raise ValueError(f"{name} 的 interval 要大于 0")
         argv += ["--watch", str(interval)]
+        if lang:        # 适配器报上来的“读不到”这类话也会上页面
+            argv += ["--lang", lang]
         if name == "claude_code":
             argv += ["--discover", str(float(options.get("discover", 24)))]
             for key in ("model", "endpoint"):       # 旁路摘要用哪个模型；开关和间隔在任务板里改

@@ -12,3 +12,4 @@ Notable changes for people who use Heimdl. Nothing has been released yet.
 - Tests run on Windows, macOS and Linux for every pull request.
 - The server no longer looks up a host name when it starts. On some Macs that took 35 seconds and the launcher gave up.
 - `tb inbox --space` no longer marks anything as seen unless a session is named (`--me` or `TB_SESSION`).
+- The page is in English, or in Chinese with `--lang zh`. English is the default; a database written under either opens under both.

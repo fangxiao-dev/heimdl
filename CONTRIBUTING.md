@@ -9,6 +9,10 @@ Heimdl is a small project in pre-release. Issues and focused pull requests are w
 
 Pull requests are squash-merged, so the title becomes the commit message. Use the `type(scope): summary` form, for example `fix(board): keep the draft while typing`.
 
+## Wording
+
+Everything the page shows lives in `src/heimdl/texts.json`, in English and in Chinese, under one key. Add or remove both together; the tests fail otherwise.
+
 ## Setup and tests
 
 You need Python 3.10 or newer. There is nothing to install.

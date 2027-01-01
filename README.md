@@ -14,10 +14,10 @@ Answer on the page, and your agents pick it up. Any agent that supports MCP can 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/board-dark.png">
-  <img alt="A Heimdl space called Checkout v2, with Chinese interface labels. One task asks whether to keep guest checkout and offers two options, one marked as suggested. Below it, tasks in progress show their pull request status, a waiting task is folded into one line, and a small warning mark flags a task whose session has ended." src="docs/images/board-light.png">
+  <img alt="A Heimdl space called Checkout v2. One task asks whether to keep guest checkout and offers two options, one marked as suggested. Below it, tasks in progress show their pull request status, a waiting task is folded into one line, and a small warning mark flags a task whose session has ended." src="docs/images/board-light.png">
 </picture>
 
-> **Status: pre-release.** Progress: [migration](docs/implementations/2027-01-01-initial-migration/README.md).
+> **Status: pre-release.** It works from a clone; there is no versioned release yet.
 
 ## Who does what
 
@@ -69,7 +69,7 @@ Start an empty board. Its database is `data/board.db`.
 python src/heimdl/server.py
 ```
 
-Options: `--port` (default 4720), `--db`, `--user` (the name your answers are recorded under; see below) and `--allow-origin`.
+Options: `--port` (default 4720), `--db`, `--lang` (`en`, the default, or `zh`), `--user` (the name your answers are recorded under; see below) and `--allow-origin`. With the launcher, set `"lang"` in its configuration.
 
 The board listens on `127.0.0.1` only. To reach it from a phone, put a private tunnel in front of it and allow that origin: `--allow-origin https://board.example.net`.
 
@@ -125,7 +125,7 @@ python src/heimdl/run.py --config run.json
 
 ## Documentation
 
-Start at the [documentation map](docs/README.md). The interface is in Chinese for now; English will follow.
+Start at the [documentation map](docs/README.md). The page is available in English and Chinese. Messages meant only for agents, such as tool descriptions, are still in Chinese.
 
 ## Why the name
 

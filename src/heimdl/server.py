@@ -11,6 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qsl, unquote, urlsplit
 
+import texts
 from core import Store
 
 DEFAULT_PORT = 4720
@@ -21,7 +22,7 @@ TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=u
          ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8", ".svg": "image/svg+xml",
          ".png": "image/png", ".ico": "image/x-icon", ".webmanifest": "application/manifest+json"}
 MAX_BODY = 1024 * 1024
-GETS = {"/api/spaces": "spaces", "/api/space": "space", "/api/task": "task", "/api/brief": "brief",
+GETS = {"/api/texts": "texts", "/api/spaces": "spaces", "/api/space": "space", "/api/task": "task", "/api/brief": "brief",
         "/api/changes": "changes", "/api/prs": "prs", "/api/watched": "watched", "/api/digest": "digest_plan"}
 POSTS = {"/api/update": "update", "/api/ask": "ask", "/api/answer": "answer", "/api/message": "message",
          "/api/inbox": "inbox", "/api/done": "done", "/api/claim": "claim", "/api/release": "release",
@@ -56,8 +57,8 @@ class Server(ThreadingHTTPServer):
 
 
 def make_server(db_path, port: int = DEFAULT_PORT, allow_origin: str | None = None,
-                web_dir: Path = WEB_DIR, user: str | None = None) -> Server:
-    store = Store(db_path, user=user)
+                web_dir: Path = WEB_DIR, user: str | None = None, lang: str | None = None) -> Server:
+    store = Store(db_path, user=user, lang=lang)
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -92,7 +93,7 @@ def make_server(db_path, port: int = DEFAULT_PORT, allow_origin: str | None = No
                 return self.reply(400, {"error": str(exc)})
             except Exception as exc:  # 让调用方看到失败，而不是断开连接
                 print(f"{name} 失败：{exc!r}", file=sys.stderr, flush=True)
-                return self.reply(500, {"error": str(exc) or "内部错误"})
+                return self.reply(500, {"error": str(exc) or store.t("server.internal")})
 
         def remind(self, result):
             """写完顺手列出这个空间哪里对不上。写已经提交，读不出来不能报成写失败。"""
@@ -115,7 +116,7 @@ def make_server(db_path, port: int = DEFAULT_PORT, allow_origin: str | None = No
 
         def do_GET(self):
             if not self.allowed():
-                return self.reply(403, {"error": "请求来源不允许"})
+                return self.reply(403, {"error": store.t("server.origin")})
             parts = urlsplit(self.path)
             if parts.path in GETS:
                 return self.run(GETS[parts.path], dict(parse_qsl(parts.query)))
@@ -133,7 +134,7 @@ def make_server(db_path, port: int = DEFAULT_PORT, allow_origin: str | None = No
             # 先把请求体读掉再拒绝：留着不读就关连接，Windows 上对方收到的是断线而不是错误信息
             raw = self.rfile.read(length) if 0 < length <= MAX_BODY else b""
             if not self.allowed() or self.headers.get_content_type() != "application/json":
-                return self.reply(403, {"error": "请求来源不允许，写入要用 application/json"})
+                return self.reply(403, {"error": store.t("server.originWrite")})
             path = urlsplit(self.path).path
             if path not in POSTS:
                 return self.reply(404, {"error": "未找到"})
@@ -155,10 +156,11 @@ def main():
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--db", type=Path, default=DEFAULT_DB)
     parser.add_argument("--allow-origin", help="经反向代理从手机访问时放行的来源 https://host[:port]")
+    parser.add_argument("--lang", choices=texts.LANGS, help="页面上的语言，默认 en")
     parser.add_argument("--user", help="拍板人写答复和留言用的名字；不给就从库里认，新库用 user")
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
-    server = make_server(args.db, args.port, args.allow_origin, user=args.user)
+    server = make_server(args.db, args.port, args.allow_origin, user=args.user, lang=args.lang)
     print(f"任务板：http://127.0.0.1:{server.server_address[1]}", flush=True)
     print(f"拍板人：{server.store.user}（{server.store.user_source}）", flush=True)
     try:
