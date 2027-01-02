@@ -200,7 +200,13 @@ def discover(jobs: Path, mapped: dict, hours: float, watched: dict, desktop=None
         candidates.append((stamp, job.name, name, lambda label, job=job: translate(label, job)))
     found, taken = [], set(mapped)
     if desktop:
-        more, shared = desktop.candidates(mapped, bound | alive_before)
+        held = set()        # 后台会话占着的盯着的名字：在跑、在问，或近期动过。不能按标题让给停着的桌面会话
+        for stamp, short, name, make in candidates:
+            if name in bound | alive_before:
+                fact = translate(name, jobs / short)
+                if stamp >= cutoff or fact["state"] in ("running", "waiting") or fact.get("question"):
+                    held.add(name)
+        more, shared = desktop.candidates(mapped, bound | alive_before, held)
         candidates += more
         for name in (shared & (bound | alive_before)) - taken:    # 说不清是哪一个：明说读不到，不留旧值
             found.append({**desktop.unreadable(name, "adapter.sameName"), "discovered": True})
