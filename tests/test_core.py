@@ -3659,6 +3659,49 @@ class Activity(Base):
         self.assertEqual(report()[1], "")
 
 
+class HomeMessage(Base):
+    """首页卡上给负责人留言：送不送得到照实说，处理完还看得到一天。"""
+
+    def setUp(self):
+        super().setUp()
+        self.clock = Clock()
+        self.store = Store(self.db, self.clock, user="小明")
+        self.store.update("p", "甲", intro="事", tasks=[{"key": "a", "title": "题"}])
+
+    def home(self):
+        return self.store.spaces()["spaces"][0]
+
+    def test_the_whole_way_and_the_result_stays_for_a_day(self):
+        self.store.claim("boss", "boss", "甲")
+        sent = self.store.message("小明", "甲", "先做 a")
+        self.assertEqual([(m["text"], m["status"]) for m in self.home()["messages"]], [("先做 a", "saved")])
+        got = self.store.inbox("boss", session="boss", new_only=True, mine=True)
+        self.assertEqual([m["id"] for m in got["messages"]], [sent["id"]])
+        self.assertEqual(self.home()["messages"][0]["status"], "seen")
+        self.store.done("boss", sent["id"], "做了")
+        self.assertEqual([(m["status"], m["result"]) for m in self.home()["messages"]], [("processed", "做了")])
+        view = self.store.space("甲")
+        self.assertEqual(([m["id"] for m in view["done_messages"]], view["loose_messages"]), ([sent["id"]], []))
+        self.assertEqual(self.store.brief()["messages"], [])          # 给 agent 的速览仍只有没处理的
+        self.clock.t += 86400 + 1
+        self.assertEqual(self.home()["messages"], [])
+
+    def test_whether_it_can_be_delivered_is_said_as_it_is(self):
+        self.assertEqual(self.home()["reach"], "none")
+        self.store.heartbeat("someone", space="甲")
+        self.assertEqual(self.home()["reach"], "waiting")             # 没人认领时，谁在等都收得到
+        self.clock.t += 60
+        self.store.claim("boss", "boss", "甲")
+        self.assertEqual((self.home()["reach"], self.store.space("甲")["reach"]), ("away", "away"))
+        self.store.heartbeat("别人", space="甲")
+        self.assertEqual(self.home()["reach"], "away")                # 在等的不是负责人
+        self.store.heartbeat("boss", space="甲", session="boss")
+        self.assertEqual(self.home()["reach"], "waiting")
+        self.clock.t += 60
+        self.store.report_sessions("host", [{"name": "boss", "state": "done"}])
+        self.assertEqual(self.home()["reach"], "gone")
+
+
 class Graph(Base):
     """依赖视图的分层：由核心算，页面只画。"""
     def setUp(self):

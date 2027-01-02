@@ -32,6 +32,12 @@ Only `http`, `https` and the schemes named in `link_schemes` are passed to the p
 
 In the drawer, "session ended, card still open" is not shown in red while the task has an open question or its stage says it is waiting for a person. The agent running the space is still told.
 
+## Messages to a space
+
+A space card's “…” offers a message to the session that runs the space; it opens in the card and blocks nothing else. The space page has the same entry beside its heading, which jumps to the box at the foot. Both are the one message box and share one draft, which survives a reload. An unassigned session has no such entry: nobody runs it.
+
+After sending, the card shows the latest message with its state, as a message on the space page does. A handled one stays, with its result, for a day. When the message cannot be delivered right away the page says why: the owner is not waiting, its session has ended, or no session has claimed the space.
+
 ## State icons
 
 One set of shapes everywhere, each with words for a screen reader, never told apart by colour alone.

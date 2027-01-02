@@ -54,6 +54,7 @@ CONTENT_FIELDS = ("title", "status", "next", "stage", "waiting_on", "waits_for",
 TASK_LISTS = ("related", "sessions", "prs", "waits_for", "waits_for_prs")
 LIST_OPS = tuple(f"{op}_{name}" for name in TASK_LISTS for op in ("add", "remove"))
 WAITING_GONE = 24 * 3600        # 没挂任务的会话：同一句话等这么久，页面上自动清掉
+DONE_SHOWN = 86400              # 处理完的空间留言在页面上再摆这么久，让他看到结果
 STOPPED_GONE = 3600             # 读不到等停着的，这么久没变化就清掉；在跑的和空间负责人不清
 REPLY_MAX = 4000                # 一条回复最多存多少字
 SCAN_EVERY = 2 * 3600           # 两次模型扫描最少隔这么久
@@ -827,6 +828,16 @@ class Store:
         row = db.execute("SELECT session FROM owners WHERE space_id=?", (space_id,)).fetchone()
         return row["session"] if row else ""
 
+    def _reach(self, db, space_id, anyone) -> str:
+        """现在留言送不送得到。waiting 有人在等；away 负责人在、没在等；gone 认领的会话结束了；none 没人认领。"""
+        name = self._claimer(db, space_id)
+        if not name:
+            return "waiting" if anyone else "none"
+        if db.execute("SELECT 1 FROM session_beats WHERE space_id=? AND session=? AND at>=?",
+                      (space_id, name, self.now() - WAITER_TTL)).fetchone():
+            return "waiting"
+        return "away" if self._owner(db, space_id) else "gone"
+
     def _see(self, db, by, session, table, row) -> bool:
         """只有负责人（没人认领时是任何 agent）取走才记“已看到”。返回这次算不算数。"""
         owner = self._owner(db, row["space_id"])
@@ -1577,6 +1588,8 @@ class Store:
                      for row in db.execute("SELECT id,space_id FROM decisions WHERE done_at IS NULL ORDER BY id")]
         messages = [self._message(db, row["id"]) | {"space_id": row["space_id"]} for row in db.execute(
             "SELECT id,space_id FROM messages WHERE done_at IS NULL AND by=? ORDER BY id", (self.user,))]
+        done = [self._message(db, row["id"]) | {"space_id": row["space_id"]} for row in db.execute(
+            "SELECT id,space_id FROM messages WHERE task='' AND done_at>=? AND by=? ORDER BY id", (self.now() - DONE_SHOWN, self.user))]
         facts = {row["name"]: self._fact(db, row["name"]) for row in db.execute("SELECT name FROM sessions")}
         attached = set()
         tasks = db.execute("SELECT * FROM tasks ORDER BY rowid").fetchall()   # 建的先后：同级任务的固定次序
@@ -1616,6 +1629,7 @@ class Store:
         for space_id, space in spaces.items():
             space["loose"] = [d for d in decisions if d["space_id"] == space_id and not d["task"]]
             space["loose_messages"] = [m for m in messages if m["space_id"] == space_id and not m["task"]]
+            space["done_messages"] = [m for m in done if m["space_id"] == space_id]      # 单放：别处都把 loose_messages 当没处理的
         homeless = []
         for name, fact in facts.items():
             if name in attached or not fact["live"]:
@@ -1670,6 +1684,7 @@ class Store:
             space["owner_link"] = facts.get(self._claimer(db, space_id), {}).get("link", "")
             space["waiters"] = [row["by"] for row in waiting]
             space["agent_waiting"] = bool(waiting)
+            space["reach"] = self._reach(db, space_id, bool(waiting))
             space["changed_at"] = db.execute("SELECT MAX(at) FROM changes WHERE space_id=? AND kind<>'confirm'",
                                              (space_id,)).fetchone()[0]
             space["seq"] = db.execute(f"SELECT COALESCE(MAX(seq),0) FROM changes WHERE space_id=? AND {NOTABLE}",
@@ -2024,7 +2039,8 @@ class Store:
                 facts = [f for c in space["cards"] if c["state"] != "done" for f in c["facts"]] + space["unassigned"]
                 out.append({
                     **{k: space[k] for k in ("name", "intro", "summary", "project_dir", "links", "changed_at",
-                                             "seq", "owner", "agent_waiting", "updated_at", "updated_by")},
+                                             "seq", "owner", "agent_waiting", "reach", "updated_at", "updated_by")},
+                    "messages": sorted(space["done_messages"] + space["loose_messages"], key=lambda m: (m["at"], int(m["id"][1:]))),
                     "pending": ({"id": opened[0]["id"], "task": opened[0]["task"],
                                  "question": opened[0]["question"], "more": len(opened) - 1} if opened else None),
                     "mismatches": sum(m["loud"] for m in space["session_mismatches"]

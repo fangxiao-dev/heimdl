@@ -93,6 +93,7 @@ const dots = (list) => { const k = list.filter(Boolean); return k.length ? h('sp
 /* ---------- 状态 ---------- */
 const S = { spaces: null, space: {}, task: {}, missing: {}, at: 0, fail: null, skew: 0 };
 const mem = {
+  compose: new Map(),      // 首页卡上的留言框开着没有
   noteOpen: new Set(), reopen: new Set(), edit: new Set(), moreChanges: new Set(), moreDone: new Set(),
   closedOpen: new Set(), queueOpen: new Set(), waitOpen: new Set(), echoOpen: new Set(), peek: new Set(),
   view: store.get('tb.view', 'list'), sel: null, hov: null, selCol: null, loneOpen: new Set(),      // 依赖视图
@@ -235,7 +236,10 @@ function patchItem(item) {
   for (const sp of Object.values(S.space)) { for (const t of sp.tasks) { fix(t.decisions) || fix(t.messages); } fix(sp.decisions); fix(sp.loose_messages); }
   for (const t of Object.values(S.task)) { fix(t.decisions) || fix(t.messages); }
 }
+const focusEl = (k) => { const i = document.querySelector('[data-focus="' + CSS.escape(k) + '"]'); if (i) i.focus(); };
 function addMessage(item, space, task) {
+  const home = !task && S.spaces && S.spaces.spaces.find((x) => x.name === space);
+  if (home) (home.messages = home.messages || []).push(item);
   const sp = S.space[space]; if (sp) { if (task) { const t = sp.tasks.find((x) => x.key === task); if (t) t.messages.push(item); } else sp.loose_messages.push(item); }
   const d = S.task[space + '\u0001' + task]; if (d) d.messages.push(item);
 }
@@ -258,7 +262,9 @@ function sendMessage(space, task, draftKey) {
   const text = (mem.drafts[draftKey] || '').trim(); if (!text) return;
   return submit('m:' + draftKey, () => api('/api/message', { space, text, ...(task ? { task } : {}) }), (item) => {
     addMessage(item, space, task); touch(space, task);
-    if ((mem.drafts[draftKey] || '').trim() === text) delete mem.drafts[draftKey];      // 发的时候又写了别的：留着
+    if ((mem.drafts[draftKey] || '').trim() === text) { delete mem.drafts[draftKey]; if (!task) mem.compose.delete(space); }      // 发的时候又写了别的：留着
+    /* 首页卡上的框发完就收起，焦点别掉到页面开头 */
+    if (!task && !route().space) setTimeout(() => { if (document.activeElement === document.body) focusEl('menu:space:' + space); }, 0);
     saveDrafts();
   });
 }
@@ -305,7 +311,6 @@ function decBlock(d, ctx) {
     if (onEnter) i.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); onEnter(); } });
     return i;
   };
-  const focusEl = (k) => { const i = document.querySelector('[data-focus="' + k + '"]'); if (i) i.focus(); };
   if (d.status === 'open' && !d.options.length) {      // 没给选项：写一句话就是答复
     const nk = 'note:' + d.id;
     const save = () => { const v = (mem.drafts[nk] || '').trim(); if (!v) { focusEl(nk); return; } if (!mem.busy[key]) answer(d, { note: v }); };
@@ -581,10 +586,10 @@ function renderSettings(force) {
 
 /* ---------- 卡片 ---------- */
 function wire(card, open) {
-  card.addEventListener('click', (e) => { if (e.target.closest('button,input,textarea,a,select')) return; if (String(getSelection())) return; open(); });
+  card.addEventListener('click', (e) => { if (e.target.closest('button,input,textarea,a,select,.cardmsg')) return; if (String(getSelection())) return; open(); });
   card.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target === card) open(); });
   if (!matchMedia('(pointer:coarse)').matches && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    card.addEventListener('pointermove', (e) => { if (e.pointerType !== 'mouse') return; const r = card.getBoundingClientRect();
+    card.addEventListener('pointermove', (e) => { if (e.pointerType !== 'mouse' || card.querySelector('textarea:focus')) return; const r = card.getBoundingClientRect();
       card.style.setProperty('--ry', ((e.clientX - r.left) / r.width - .5) * 3 + 'deg'); card.style.setProperty('--rx', ((e.clientY - r.top) / r.height - .5) * -3 + 'deg'); });
     card.addEventListener('pointerleave', () => { card.style.removeProperty('--rx'); card.style.removeProperty('--ry'); });
   }
@@ -604,6 +609,33 @@ function cardNode({ cls, data, kind, label, title, tag, menu, sub, bar, lines, f
   if (open) wire(card, open); else card.classList.add('plain');
   return card;
 }
+/* ---------- 首页卡上给负责人留言 ---------- */
+const spaceDraft = (name) => 'space:' + name;       // 和空间页底下那个框同一份草稿
+/* 刷新后还有没发出去的字，就自己开着 */
+function composing(name) {
+  if (!mem.compose.has(name) && (mem.drafts[spaceDraft(name)] || '').trim()) mem.compose.set(name, true);
+  return !!mem.compose.get(name);
+}
+/* 送不送得到，不顺利时才说 */
+const reachNote = (reach) => !!reach && reach !== 'waiting' && h('p', { class: 'reach' }, tx('reach.' + reach));
+function openCompose(name) { mem.compose.set(name, true); render(); focusEl('msg:' + spaceDraft(name)); }
+/* 卡上摆最近一条没处理的；都处理了就摆最近处理完的那条 */
+function cardMessages(sp) {
+  const list = sp.messages || [], left = list.filter((m) => m.status !== 'processed'), last = left[left.length - 1] || list[list.length - 1];
+  const open = composing(sp.name);
+  if (!last && !open) return null;
+  return h('div', { class: 'cardmsg' },
+    last && [h('p', { class: 'say clamp2' }, h('b', null, tx('ui.yourMessage')), last.text), stateNodes(last), left.length > 1 && h('p', { class: 'note' }, tx('ui.moreMessages', { n: left.length - 1 }))],
+    (open || (last && last.status === 'saved')) && reachNote(sp.reach),
+    open && foldable(msgBox([], sp.name, null, spaceDraft(sp.name), tx('ui.messageSpace')), sp.name));
+}
+/* “收起”和“发送”同一行 */
+function foldable(box, name) {
+  box.querySelector('.msgbox').classList.add('open');     // 卡上的框是点开的：重画后按钮也在
+  box.querySelector('.rowbtn').prepend(h('button', { class: 'fold', type: 'button', 'data-focus': 'fold:' + name,
+    onclick: () => { mem.compose.set(name, false); render(); focusEl('menu:space:' + name); } }, tx('ui.collapse')));
+  return box;
+}
 function spaceCard(sp) {
   const nk = 's:' + sp.name, fresh = isNew(nk, sp.seq), p = sp.pending;
   const stats = dots([
@@ -614,7 +646,8 @@ function spaceCard(sp) {
   return cardNode({ cls: p ? ' needbar' : '', data: { 'data-space': sp.name }, kind: p ? 'need' : DS_ICON[sp.activity] || 'planned',
     label: p ? tx('ui.yourCall') : sp.activity ? undefined : tx('ui.nothingActive'),
     title: [sp.name, infoBtn(sp)], tag: fresh && h('span', { class: 'tag' }, tx('ui.updated')),
-    menu: menuBtn('space:' + sp.name, sp.name, () => [archiveItem(sp.name, '', sp.name, sp.pending_count)]),
+    menu: menuBtn('space:' + sp.name, sp.name, () => [{ text: tx('ui.message'), run: () => openCompose(sp.name) }, archiveItem(sp.name, '', sp.name, sp.pending_count)]),
+    lines: [cardMessages(sp)],
     sub: sp.summary && h('p', { class: 'sub clamp3' }, sp.summary),
     bar: p && h('button', { class: 'ask', type: 'button', onclick: () => go({ space: sp.name, task: p.task || null }), 'aria-label': tx('ui.openQuestion') },
       h('b', null, tx('ui.yourCall')), h('span', { class: 'q' }, p.question), p.more > 0 && h('span', { class: 'more' }, tx('ui.moreQuestions', { n: p.more }))),
@@ -1147,7 +1180,7 @@ function renderHome() {
   const all = S.spaces.unassigned || [], lost = all.filter(hasLoud), calm = all.filter((f) => !hasLoud(f));
   mount($('#head'), [{ key: 'h', sig: JSON.stringify([calm.map(sessionSig), mem.peek.has('home'), minute()]), build: () => headNode('home', [h('h1', null, tx('ui.spaces'))], sessionNotes(calm)) }]);
   const spaces = S.spaces.spaces;
-  const items = spaces.map((sp) => ({ key: 's:' + sp.name, sig: JSON.stringify([sp, isNew('s:' + sp.name, sp.seq)]), build: () => spaceCard(sp) }));
+  const items = spaces.map((sp) => ({ key: 's:' + sp.name, sig: JSON.stringify([sp, isNew('s:' + sp.name, sp.seq), composing(sp.name), uiSig('m:' + spaceDraft(sp.name))]), build: () => spaceCard(sp) }));
   if (lost.length) {   // 未归类会话排在有待定的空间之后、普通空间之前
     let at = 0; spaces.forEach((sp, i) => { if (sp.pending_count > 0) at = i + 1; });
     items.splice(at, 0, ...lost.map((f) => ({ key: 'f:' + f.name, sig: cardSig(f), build: () => sessionCard(f) })));
@@ -1177,6 +1210,10 @@ function smNode(name, list) {
     mmText(s),
     (s.tasks || []).length > 0 && h('span', { class: 'smt' }, s.tasks.map((t) => h('button', { type: 'button', onclick: () => go({ space: name, task: t.key }) }, t.title))))));
 }
+function toMessageBox() {
+  const box = document.querySelector('#foot textarea');
+  if (box) { box.scrollIntoView({ block: 'center' }); box.focus({ preventScroll: true }); }
+}
 function renderSpace(r) {
   const name = r.space, sp = S.space[name], entry = S.spaces.spaces.find((x) => x.name === name);
   if (!sp) {
@@ -1194,14 +1231,17 @@ function renderSpace(r) {
   mount($('#head'), [{ key: 'h:' + name, sig: JSON.stringify([sp.name, sp.intro, sp.summary, stats.map((n) => n.textContent), calm.map(sessionSig), orphan, mem.peek.has(hk), minute(), !!sp.graph, mem.view, sp.owner_link]), build: () => headNode(hk,
     [h('h1', null, sp.name, infoBtn(sp))], sessionNotes(calm).concat(orphan.map((m) => h('p', { class: 'note' }, m.text))),
     h('button', { class: 'back', type: 'button', title: tx('ui.allSpaces'), 'aria-label': tx('ui.allSpaces'), 'data-focus': 'back', onclick: up }, icon('back')),
-    h('div', { class: 'htools' }, chatLink(name, 'chat'), viewSwitch(sp), pageMenu()), (sp.summary || stats.length > 0) && h('div', { class: 'hsub' }, sp.summary && h('p', null, sp.summary), stats.length > 0 && h('div', { class: 'corner' }, dots(stats)))) }]);
+    h('div', { class: 'htools' }, h('button', { class: 'chat', type: 'button', 'data-focus': 'leave', onclick: toMessageBox }, tx('ui.message')), chatLink(name, 'chat'), viewSwitch(sp), pageMenu()), (sp.summary || stats.length > 0) && h('div', { class: 'hsub' }, sp.summary && h('p', null, sp.summary), stats.length > 0 && h('div', { class: 'corner' }, dots(stats)))) }]);
   const sm = (sp.session_mismatches || []).filter(isLoud);
   mount($('#sm'), sm.length ? [{ key: 'sm', sig: JSON.stringify(sm), build: () => smNode(name, sm) }] : []);
   const closedAsking = depsOn(sp) ? sp.tasks.filter((t) => t.state === 'done' && rowState(t, sharedOf(sp, t.key)).full) : [];
   mount($('#grid'), [sp.decisions.length && { key: 'loose', sig: JSON.stringify([sp.decisions, decSig(sp.decisions)]), build: () => looseCard(sp) },
     ...closedAsking.map((t) => ({ key: 'closed:' + t.key, sig: rowSig(t, name, sharedOf(sp, t.key)), build: () => h('article', { class: 'card plain need' }, taskRow(t, name, sharedOf(sp, t.key))) }))].filter(Boolean));
-  if (depsOn(sp)) {       // 依赖视图只读：要你定的空间级事项照旧在上面，排队行和留言框回列表看
-    mount($('#queue'), []); mount($('#foot'), []); renderNewBar(0); renderDeps(name, sp);
+  const dk = spaceDraft(name), msgs = (sp.done_messages || []).concat(sp.loose_messages || []).sort((a, b) => a.at - b.at);
+  mount($('#foot'), [{ key: 'sm:' + name, sig: JSON.stringify([msgs, sp.reach, uiSig('m:' + dk)]),
+    build: () => h('section', { class: 'inpage' }, reachNote(sp.reach), msgBox(msgs, name, null, dk, tx('ui.messageSpace'))) }]);
+  if (depsOn(sp)) {       // 依赖视图：要你定的空间级事项照旧在上面，排队行回列表看
+    mount($('#queue'), []); renderNewBar(0); renderDeps(name, sp);
     return;
   }
   const L = arrange('space:' + name, sp, idle), byKey = new Map(sp.tasks.map((t) => [t.key, t]));
@@ -1229,8 +1269,6 @@ function renderSpace(r) {
   const queued = L.queued.map((k) => byKey.get(k));
   mount($('#queue'), queued.length ? [{ key: 'q', sig: JSON.stringify([queued, mem.queueOpen.has(name), queued.map((t) => [isNew(tkey(name, t.key), t.seq), sharedOf(sp, t.key)])]),
     build: () => queueNode(name, queued, sp) }] : []);
-  const dk = 'space:' + name, msgs = sp.loose_messages || [];
-  mount($('#foot'), [{ key: 'sm:' + name, sig: JSON.stringify([msgs, uiSig('m:' + dk)]), build: () => h('section', { class: 'inpage' }, msgBox(msgs, name, null, dk, tx('ui.messageSpace'))) }]);
   renderNewBar(L.moved.length, showNew);
 }
 /* line：单行起步，点开或写了字才变高 */
