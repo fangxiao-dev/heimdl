@@ -26,6 +26,8 @@ A write returns what was stored. `update`, `ask`, `answer`, `done`, `claim` and 
 | `POST /api/answer` | `by id`; `choice note via` (`page` or `chat`), `result session` |
 | `POST /api/message` | `by space text`; `task` |
 | `POST /api/inbox` | `by`; `space session mine new_only hints review`. Returns `decisions messages read_only`, and with `review` the [lists to look at again](tasks-and-dependencies.md#looking-again) it delivers |
+| `GET /api/replies` | `links` whose comments are worth reading |
+| `POST /api/facts/replies` | `by`, `links[]` of `{url, comments[]}` with `id author bot at text link`. Only links that were read are sent |
 | `POST /api/recheck` | `by`; `space` and `keys[]`, or `overdue: true` with an optional `space`. Returns `rechecked` |
 | `POST /api/done` | `by id result`; `withdraw`, `revised` (required when the answer was revised) |
 | `POST /api/claim`, `POST /api/release` | `by session space` |
@@ -47,7 +49,7 @@ A write returns what was stored. `update`, `ask`, `answer`, `done`, `claim` and 
 | `GET /api/spaces` | Home. `spaces[]` in display order, `unassigned[]`, `digest`, `user`, `lang`, `cursor`, `now` |
 | `GET /api/space?name=` | One space: its fields, `owner`, `tasks[]`, `decisions[]` and `loose_messages[]` not tied to a task, `groups[]`, `queued[]`, `tucked`, `graph`, `session_mismatches[]`, `unassigned[]`, `pending_count`, `waiters`, `agent_waiting`, `updated_at`, `updated_by`, `cursor` |
 | `GET /api/task?space=&task=` | A task card with all its decisions and messages, `related_tasks` and the latest 50 `changes` |
-| `GET /api/brief[?space=]` | A short overview for agents: unfinished `tasks`, open `decisions` and `messages`, `ready` (cleared tasks), `review` (`overdue paused cleared dead`), `spaces` with `owner`, `mismatches`, `hints`, `cursor`, and `closed` keys when one space is asked for |
+| `GET /api/brief[?space=]` | A short overview for agents: unfinished `tasks`, open `decisions` and `messages`, `ready` (cleared tasks), `review` (`replies overdue paused cleared dead`), `spaces` with `owner`, `mismatches`, `hints`, `cursor`, and `closed` keys when one space is asked for |
 | `GET /api/changes?since=` | Up to 500 changes after a cursor, each with a readable `text`, and the new `cursor` |
 | `GET /api/prs`, `GET /api/watched` | For adapters: links to read, and session names to keep watching |
 | `GET /api/digest` | For the digest: switch, interval and where each session stands |

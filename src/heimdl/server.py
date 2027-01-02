@@ -23,11 +23,11 @@ TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=u
          ".png": "image/png", ".ico": "image/x-icon", ".webmanifest": "application/manifest+json"}
 MAX_BODY = 1024 * 1024
 GETS = {"/api/texts": "texts", "/api/spaces": "spaces", "/api/space": "space", "/api/task": "task", "/api/brief": "brief",
-        "/api/changes": "changes", "/api/prs": "prs", "/api/watched": "watched", "/api/digest": "digest_plan"}
+        "/api/changes": "changes", "/api/replies": "reply_links", "/api/prs": "prs", "/api/watched": "watched", "/api/digest": "digest_plan"}
 POSTS = {"/api/update": "update", "/api/ask": "ask", "/api/answer": "answer", "/api/message": "message",
          "/api/inbox": "inbox", "/api/done": "done", "/api/claim": "claim", "/api/release": "release",
          "/api/heartbeat": "heartbeat", "/api/recheck": "recheck",
-         "/api/facts/sessions": "report_sessions", "/api/facts/prs": "report_prs",
+         "/api/facts/sessions": "report_sessions", "/api/facts/prs": "report_prs", "/api/facts/replies": "report_replies",
          "/api/facts/digest": "report_digest", "/api/settings": "settings"}
 
 
