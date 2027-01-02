@@ -3095,6 +3095,20 @@ class Replies(Base):
         self.put("f", title="做完了", state="done", waiting_on="https://github.com/u/r/pull/5")
         self.assertEqual(self.store.reply_links()["links"], sorted([self.PR, self.ISSUE, "https://x.example/doc"]))
 
+    def test_a_question_from_a_session_or_an_open_decision_does_not_stop_the_reading(self):
+        self.put("a", sessions=["s"])
+        self.put("b", title="有题要拍板", waiting_on=f"等回话 {self.ISSUE}")
+        asking = lambda: self.store.report_sessions("x", [{"name": "s", "state": "waiting", "question": "别的 PR 怎么办？"}])
+        asking()
+        self.store.ask("p", "甲", "选哪个？", task="b")
+        self.assertEqual(self.store.reply_links()["links"], sorted([self.PR, self.ISSUE]))
+        self.read(self.said("1"))
+        self.read(self.said("2"), url=self.ISSUE)
+        self.clock.t += 7 * 3600
+        asking()      # 会话事实会过期，过了这么久要还在问
+        self.assertNotIn("overdue", self.store.brief()["review"])      # 超时清单照旧不列这两张
+        self.assertEqual(sorted(self.take()), ["话1", "话2"])
+
     def test_new_ones_once_each_and_only_since_the_wait_began(self):
         start = self.clock.t
         self.clock.t += 3600

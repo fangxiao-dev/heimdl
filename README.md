@@ -117,7 +117,7 @@ Adapters report what sessions and pull requests are actually doing, so the board
 python src/heimdl/run.py --config run.json
 ```
 
-- `github` needs the [GitHub CLI](https://cli.github.com/), signed in. It also reads new comments on the links blocked tasks wait on, and only reads. Put accounts to leave out, such as your agent's own or a noisy bot, in `"ignore_authors": ["name"]`.
+- `github` needs the [GitHub CLI](https://cli.github.com/), signed in. It also reads new comments on the links tasks are waiting on, and only reads. Put accounts to leave out, such as your agent's own or a noisy bot, in `"ignore_authors": ["name"]`.
 - `claude_code` reads background session state. Map a registered name to a job id, or set `discover` to the number of hours to pick up live sessions automatically.
 - `hermes` reports a question the proxy asked in chat. It reads a small file that a hook on the host writes.
 
