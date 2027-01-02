@@ -501,11 +501,14 @@ class Store:
     # ---- 外部回复 ----
 
     def _watching(self, db):
-        """卡着的任务各自在等、或在 waiting_on 里写了完整链接的：{链接: [(空间, 任务)]}。"""
+        """还在等的任务各自在等、或在 waiting_on 里写了完整链接的：{链接: [(空间, 任务)]}。
+
+        只看没收口、没搁置、没解开。会话在问话、有题要拍板都照读：对方的回话可能正是解开的关键。
+        """
         found = {}
         for ident, space in self._board(db)[0].items():
             for card in space["cards"]:
-                if self._blocked(card):
+                if card["state"] not in ("done", "paused") and not card["cleared"]:
                     for url in reply_links(card):
                         found.setdefault(url, []).append((ident, card["key"]))
         return found

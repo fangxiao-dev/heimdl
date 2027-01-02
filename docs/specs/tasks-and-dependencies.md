@@ -62,7 +62,7 @@ The board keeps six lists for whoever runs a space. They are worked out when rea
 | `cleared` | Cleared tasks the session running the space has not been told about | Once |
 | `dead` | Awaited links closed without merging, likewise | Once |
 | `leads` | Guesses by the [model scan](#model-scan) that a blocked task may be able to move | Once each |
-| `replies` | New comments on the links blocked tasks wait on, see below | Once each, oldest first, at most 20 at a time; `more` on the last says how many are left |
+| `replies` | New comments on the links tasks are waiting on, see below | Once each, oldest first, at most 20 at a time; `more` on the last says how many are left |
 
 A task is blocked when it is unfinished, not paused, not cleared, and waits for an open task or an unmerged link, has an outside wait, or a stage that says it is waiting. A task that already waits for the user is left out.
 
@@ -70,7 +70,7 @@ The 6 hours restart only when what is awaited changes. Whoever runs the space ca
 
 ### Replies
 
-The links are those a blocked task waits on (`waits_for_prs`) or writes in full in `waiting_on`. The GitHub adapter reads pull requests and issues among them, each once per round: the conversation, reviews that have a body, and line comments. A failed read changes nothing. Only `github.com`, and the host named in `GH_HOST`, are read, so that text in a task cannot decide which server `gh` talks to. A round spends at most two minutes on comments and takes up the rest next time.
+The links are those named in `waits_for_prs`, or written in full in `waiting_on`, by a task that is unfinished, not set aside and not cleared. A session asking a question, or an open decision on the task, keeps it out of the overdue list but does not stop the reading. The GitHub adapter reads pull requests and issues among them, each once per round: the conversation, reviews that have a body, and line comments. A failed read changes nothing. Only `github.com`, and the host named in `GH_HOST`, are read, so that text in a task cannot decide which server `gh` talks to. A round spends at most two minutes on comments and takes up the rest next time.
 
 A comment is listed for a task when it was made after the link was written on that task. Rewording the wait does not move that point; taking the link off and writing it again starts over. For links that were already there when replies were first read, the point is when the wait started; where that was never recorded it is the first successful read, so old comments are not reported. Set-aside tasks list none until they are taken up again. Line comments written in a draft review count from when the review was submitted; edited comments are not reported again.
 
