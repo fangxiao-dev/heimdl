@@ -25,7 +25,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/roles-dark.svg">
-  <img alt="你和 proxy 对话，在旁边的面板 Heimdl 上查看和拍板。proxy 派活给 Controller A 和 Controller B，它们再派给各自的 Workers。Heimdl 显示 controller 这一层。" src="docs/images/roles-light.svg">
+  <img alt="你指挥唯一的 proxy，proxy 指挥 Controller A 和 Controller B，每个 controller 再派活给自己的 Workers。决策板 Heimdl 显示 controller 这一层：A 在跑，B 等你拍板。proxy 把进展写给 Heimdl、取走答复，你在上面查看和拍板。" src="docs/images/roles-light.svg">
 </picture>
 
 | 级 | 做什么 | 是什么 |

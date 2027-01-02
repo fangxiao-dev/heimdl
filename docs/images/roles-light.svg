@@ -1,55 +1,43 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="800" height="270" viewBox="0 0 800 270" role="img" aria-labelledby="title">
-  <title id="title">You talk with the proxy and decide on Heimdl. The proxy dispatches to controllers, which dispatch to workers. Heimdl shows the controllers.</title>
-  <style>
-    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; text-anchor: middle; fill: #1f2328; }
-    .node { fill: #ffffff; stroke: #8c959f; stroke-width: 1.5; }
-    .name { font-size: 23px; font-weight: 600; }
-    .small { font-size: 21px; }
-    .label { font-size: 20px; fill: #59636e; }
-    .edge { fill: none; stroke: #6e7781; stroke-width: 1.5; }
-    .accent { fill: #157a70; }
-  </style>
-  <defs>
-    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
-      <path d="M0 0 L10 5 L0 10 z" fill="#6e7781"/>
-    </marker>
-  </defs>
-
-  <!-- the level Heimdl shows -->
-  <rect x="436" y="10" width="176" height="250" rx="14" fill="#157a70" fill-opacity="0.10"/>
-  <path d="M296 220 H436" fill="none" stroke="#157a70" stroke-width="1.5" stroke-dasharray="5 5"/>
-  <text class="label" x="367" y="208">shows this</text>
-  <text class="label" x="367" y="244">level</text>
-
-  <path class="edge" d="M36 115 V62 H175" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
-  <text class="label" x="106" y="50">talk</text>
-  <path class="edge" d="M36 155 V220 H166" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
-  <text class="label" x="101" y="208">see and</text>
-  <text class="label" x="101" y="244">decide</text>
-
-  <path class="edge" d="M287 62 H444" marker-end="url(#arrow)"/>
-  <path class="edge" d="M362 62 V166 H444" marker-end="url(#arrow)"/>
-  <text class="label" x="362" y="50">dispatch</text>
-  <path class="edge" d="M604 62 H700" marker-end="url(#arrow)"/>
-  <path class="edge" d="M604 166 H700" marker-end="url(#arrow)"/>
-  <text class="label" x="656" y="50">dispatch</text>
-
-  <rect class="node" x="4" y="115" width="64" height="40" rx="20"/>
-  <text class="small" x="36" y="142">You</text>
-
-  <rect class="node" x="175" y="36" width="112" height="52" rx="10"/>
-  <text class="name" x="231" y="70">Proxy</text>
-
-  <rect x="166" y="190" width="130" height="60" rx="10" fill="#e8f2f1" stroke="#157a70" stroke-width="2.5"/>
-  <text class="name accent" x="231" y="228">Heimdl</text>
-
-  <rect class="node" x="444" y="36" width="160" height="52" rx="10"/>
-  <text class="name" x="524" y="70">Controller A</text>
-  <rect class="node" x="444" y="140" width="160" height="52" rx="10"/>
-  <text class="name" x="524" y="174">Controller B</text>
-
-  <rect class="node" x="700" y="40" width="98" height="44" rx="10"/>
-  <text class="small" x="749" y="69">Workers</text>
-  <rect class="node" x="700" y="144" width="98" height="44" rx="10"/>
-  <text class="small" x="749" y="173">Workers</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="342" viewBox="0 0 800 342" role="img" aria-labelledby="title">
+<title id="title">You steer a single proxy, which steers Controller A and Controller B, and each controller dispatches to its workers. Heimdl, a decision board, shows the controllers: A is running, B needs a decision. The proxy sends Heimdl updates and picks up answers; you see and decide there.</title>
+<style>text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }</style>
+<defs><marker id="gray" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M1 1 L9.5 5 L1 9 z" fill="#59636e"/></marker><marker id="teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M1 1 L9.5 5 L1 9 z" fill="#0d9488"/></marker><clipPath id="face"><circle cx="36" cy="200" r="25"/></clipPath><clipPath id="board"><rect x="338" y="60" width="230" height="238" rx="14"/></clipPath></defs>
+<g clip-path="url(#board)"><rect x="338" y="60" width="230" height="238" fill="#f0fdfa"/><rect x="338" y="60" width="230" height="40" fill="#e6faf6"/><path d="M338 100 H568" stroke="#99f6e4" stroke-width="1.5"/></g>
+<rect x="338" y="60" width="230" height="238" rx="14" fill="none" stroke="#0d9488" stroke-width="1.8"/>
+<g transform="translate(351 73) scale(1.3)" fill="none"><path d="M0.5 6 C2.8 2.6 5.6 1.2 8.5 1.2 C11.4 1.2 14.2 2.6 16.5 6 C14.2 9.4 11.4 10.8 8.5 10.8 C5.6 10.8 2.8 9.4 0.5 6 Z" stroke="#0f766e" stroke-width="1.4" stroke-linejoin="round"/><circle cx="8.5" cy="6" r="2.1" fill="#0f766e"/></g>
+<text x="379" y="87" font-size="19" font-weight="700" fill="#0f766e" text-anchor="start">Heimdl</text>
+<text x="558" y="86" font-size="16" font-weight="500" fill="#59636e" text-anchor="end">decision board</text>
+<path d="M66 200 H107" fill="none" stroke="#8c959f" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#gray)"/>
+<path d="M260 200 H306 Q316 200 316 190 V163 Q316 153 326 153 H353" fill="none" stroke="#8c959f" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#gray)"/>
+<path d="M306 200 Q316 200 316 210 V237 Q316 247 326 247 H353" fill="none" stroke="#8c959f" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#gray)"/>
+<text x="287" y="188" font-size="19" font-weight="500" fill="#59636e" text-anchor="middle">steer</text>
+<path d="M550 153 H669" fill="none" stroke="#8c959f" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#gray)"/>
+<path d="M550 247 H669" fill="none" stroke="#8c959f" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#gray)"/>
+<text x="619" y="142" font-size="19" font-weight="500" fill="#59636e" text-anchor="middle">dispatch</text>
+<path d="M185 168 V38 Q185 28 195 28 H443 Q453 28 453 38 V57" fill="none" stroke="#0d9488" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" marker-start="url(#teal)" marker-end="url(#teal)"/>
+<rect x="225" y="11" width="188" height="34" rx="17" fill="#ccfbf1" stroke="#5eead4" stroke-width="1.5"/>
+<text x="319" y="34" font-size="18" font-weight="600" fill="#0f766e" text-anchor="middle">updates &amp; answers</text>
+<path d="M36 262 V316 Q36 326 46 326 H443 Q453 326 453 316 V301" fill="none" stroke="#0d9488" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" marker-start="url(#teal)" marker-end="url(#teal)"/>
+<text x="245" y="316" font-size="19" font-weight="600" fill="#0f766e" text-anchor="middle">see &amp; decide</text>
+<circle cx="36" cy="200" r="26" fill="#f6f8fa" stroke="#8c959f" stroke-width="1.6"/>
+<g clip-path="url(#face)" fill="#59636e"><circle cx="36" cy="192" r="7"/><path d="M18 225 C18 211 26 205 36 205 C46 205 54 211 54 225 Z"/></g>
+<text x="36" y="249" font-size="20" font-weight="600" fill="#1f2328" text-anchor="middle">You</text>
+<rect x="110" y="168" width="150" height="64" rx="12" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5"/>
+<text x="185" y="207" font-size="21" font-weight="600" fill="#1f2328" text-anchor="middle">Single Proxy</text>
+<rect x="356" y="116" width="194" height="74" rx="10" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5"/>
+<circle cx="376" cy="142" r="5.5" fill="#16a34a"/>
+<text x="391" y="149" font-size="21" font-weight="600" fill="#1f2328" text-anchor="start">Controller A</text>
+<text x="391" y="175" font-size="18" font-weight="400" fill="#59636e" text-anchor="start">running</text>
+<rect x="356" y="210" width="194" height="74" rx="10" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5"/>
+<circle cx="376" cy="236" r="5.5" fill="#d97706"/>
+<text x="391" y="243" font-size="21" font-weight="600" fill="#1f2328" text-anchor="start">Controller B</text>
+<text x="391" y="269" font-size="18" font-weight="600" fill="#d97706" text-anchor="start">needs decision</text>
+<rect x="684" y="118" width="110" height="48" rx="10" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5"/>
+<rect x="678" y="124" width="110" height="48" rx="10" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5"/>
+<rect x="672" y="130" width="110" height="48" rx="10" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5"/>
+<text x="727" y="161" font-size="20" font-weight="500" fill="#1f2328" text-anchor="middle">Workers</text>
+<rect x="684" y="212" width="110" height="48" rx="10" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5"/>
+<rect x="678" y="218" width="110" height="48" rx="10" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5"/>
+<rect x="672" y="224" width="110" height="48" rx="10" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5"/>
+<text x="727" y="255" font-size="20" font-weight="500" fill="#1f2328" text-anchor="middle">Workers</text>
 </svg>
