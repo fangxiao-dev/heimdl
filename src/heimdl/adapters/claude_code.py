@@ -1,4 +1,7 @@
-"""Claude Code 适配层：只读 ~/.claude/jobs/<短id>/state.json，翻译成统一状态送进核心。"""
+"""Claude Code 适配层：只读 ~/.claude/jobs/<短id>/state.json，翻译成统一状态送进核心。
+
+桌面版会话是可选来源（--desktop），读法在 claude_desktop.py；两处同名要一起排，所以从这里一起报。
+"""
 from __future__ import annotations
 
 import argparse
@@ -12,7 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import texts  # noqa: E402
-from adapters import digest  # noqa: E402
+from adapters import claude_desktop, digest  # noqa: E402
 from client import DEFAULT_URL, BoardError, call  # noqa: E402
 from texts import t  # noqa: E402
 
@@ -177,12 +180,12 @@ def translate(name: str, job: Path) -> dict:
         return {"name": name, "state": "unreadable", "error": t("adapter.cannotReadJob", what=job.name, why=f"{type(exc).__name__}: {exc}")[:300]}
 
 
-def discover(jobs: Path, mapped: dict, hours: float, watched: dict) -> list[dict]:
+def discover(jobs: Path, mapped: dict, hours: float, watched: dict, desktop=None) -> list[dict]:
     """映射之外的会话按自己的名字上报：近期还活着的；核心要盯着的（绑了任务，或刚才还活着要报结束）。"""
     cutoff = time.time() - hours * 3600
     bound, alive_before = set(watched.get("bound", ())), set(watched.get("alive", ()))
     candidates = []
-    for job in jobs.iterdir():
+    for job in jobs.iterdir() if jobs.is_dir() else ():
         path = job / "state.json"
         try:
             if job.name in mapped.values():
@@ -194,15 +197,21 @@ def discover(jobs: Path, mapped: dict, hours: float, watched: dict) -> list[dict
                      else path.stat().st_mtime)
         except (OSError, ValueError, TypeError, AttributeError):
             continue    # 没登记又读不出的，无从认领
-        candidates.append((stamp, job.name, name, job))
+        candidates.append((stamp, job.name, name, lambda label, job=job: translate(label, job)))
     found, taken = [], set(mapped)
-    for stamp, short, name, job in sorted(candidates, reverse=True):    # 同名时最新的拿本名
+    if desktop:
+        more, shared = desktop.candidates(mapped, bound | alive_before)
+        candidates += more
+        for name in (shared & (bound | alive_before)) - taken:    # 说不清是哪一个：明说读不到，不留旧值
+            found.append({**desktop.unreadable(name, "adapter.sameName"), "discovered": True})
+        taken |= shared
+    for stamp, short, name, make in sorted(candidates, key=lambda c: c[:3], reverse=True):    # 同名时最新的拿本名
         recent = stamp >= cutoff
         if name in taken:
             name = f"{name}@{short}"
         if not (recent or name in bound):
             continue
-        fact = translate(name, job)
+        fact = make(name)
         alive = fact["state"] in ("running", "waiting")
         if not (name in bound or (recent and (alive or name in alive_before))):
             continue
@@ -211,10 +220,14 @@ def discover(jobs: Path, mapped: dict, hours: float, watched: dict) -> list[dict
     return found
 
 
-def collect(jobs: Path, mapped: dict, hours: float = 0, watched: dict | None = None) -> list[dict]:
-    facts = [translate(name, jobs / short) for name, short in mapped.items()]
-    if hours > 0 and jobs.is_dir():
-        facts += discover(jobs, mapped, hours, watched or {})
+def collect(jobs: Path, mapped: dict, hours: float = 0, watched: dict | None = None,
+            desktop: claude_desktop.Desktop | None = None) -> list[dict]:
+    if desktop:
+        desktop.refresh()
+    facts = [desktop.fact(name, short) if desktop and claude_desktop.ID.fullmatch(short) else translate(name, jobs / short)
+             for name, short in mapped.items()]
+    if hours > 0 and (jobs.is_dir() or desktop):
+        facts += discover(jobs, mapped, hours, watched or {}, desktop)
     return facts
 
 
@@ -223,6 +236,7 @@ def main(argv=None) -> int:
     parser.add_argument("--map", action="append", default=[], metavar="登记名=短id")
     parser.add_argument("--config", type=Path, help='JSON 文件 {"登记名": "短id"}，每轮重读')
     parser.add_argument("--jobs-dir", type=Path, default=Path.home() / ".claude" / "jobs")
+    parser.add_argument("--desktop", action="store_true", help="也读桌面版会话；--map 里可写 登记名=local_…")
     parser.add_argument("--discover", type=float, default=24, metavar="小时",
                         help="另报映射外这么久内还活着的会话；0 关掉")
     parser.add_argument("--url", default=DEFAULT_URL)
@@ -237,12 +251,13 @@ def main(argv=None) -> int:
     if any("=" not in item for item in args.map):
         parser.error("--map 要写成 登记名=短id")
     worker = None       # 摘要另开线程：调模型慢，不能拖住状态上报
+    desktop = claude_desktop.Desktop(args.jobs_dir.parent) if args.desktop else None
     while True:
         try:
             mapped = json.loads(args.config.read_text(encoding="utf-8")) if args.config else {}
             mapped.update(item.split("=", 1) for item in args.map)
             watched = call(args.url, "/api/watched") if args.discover else {}
-            facts = collect(args.jobs_dir, mapped, args.discover, watched)
+            facts = collect(args.jobs_dir, mapped, args.discover, watched, desktop)
             sources = [{"name": f["name"], "state": f["state"], "updated_at": f.get("updated_at"),
                         "source": f.pop("_transcript", "")} for f in facts]
             stored = call(args.url, "/api/facts/sessions", {"by": "claude_code", "sessions": facts})["sessions"]

@@ -12,6 +12,26 @@ Programs report session and pull request state. Agents only bind a session name 
 
 **Pull requests** are open, draft, merged, closed, not read yet or unreadable, with their review decision, conflicts and checks. Checks are failed, pending, incomplete, passed or none.
 
+## Claude desktop sessions (optional)
+
+With `desktop` switched on, the `claude_code` adapter also reads sessions of the Claude desktop app. It reads two things on this machine and writes neither: the registration each running process keeps, and the app's own list of its sessions. Neither format is published, so a new version of the app can make them unreadable.
+
+Only desktop sessions count. Command-line and child sessions are not reported from their registrations.
+
+| What was read | Reported |
+|---|---|
+| A running process, busy | running |
+| A running process, waiting | waiting |
+| A running process, idle, or with only a background command left | done |
+| A running process with another status | unreadable |
+| No process, and the app lists the session | done. The app closes the processes of idle sessions |
+| No process, and the app does not list it or the entry cannot be read | unreadable |
+| No process, while the registration of some running process cannot be read | unreadable |
+
+A session is found in three ways. One mapped in `sessions` (registered name → its `local_…` ID, which survives restarts) is always reported. With `discover` on, a running session is reported under its own name by the same rules as a background job. A name the board is watching with no running session of that name is matched against the titles in the app's list.
+
+Names are never shared out by turns. If several running desktop sessions have one name, none of them is reported under it: each is listed as `name@` and the start of its ID, and the plain name, if watched, is unreadable. Several unarchived sessions with one title and no process are unreadable too. Map the one you mean by its ID. Between a background job and a desktop session with one name, the one that moved last keeps it.
+
 ## Mismatches
 
 A mismatch is a contradiction the board can prove. Examples:

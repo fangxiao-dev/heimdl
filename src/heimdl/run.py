@@ -56,6 +56,8 @@ def load(config_path: Path) -> dict[str, list[str]]:
                 argv += ["--map", f"{session}={job}"]
             if options.get("jobs_dir"):
                 argv += ["--jobs-dir", options["jobs_dir"]]
+            if options.get("desktop"):
+                argv.append("--desktop")
         elif name == "hermes":
             argv += ["--file", str(options["file"])]
         elif name == "github":
