@@ -58,6 +58,7 @@ SCAN_LIMIT = 48_000             # 一次请求里的资料最多这么多字
 SCAN_LEADS = 5                  # 一次最多收几条线索
 SCAN_LINE = 120                 # 线索那一句最多多少字
 SCAN_GIVE_UP = 3                # 同一批连续这么多次没答上就跳过，免得永远卡在它上面
+ANSWERED_AFTER = 3600           # waiting_on 里的链接有人回了话，过这么久这句还没改就提醒
 REPLY_BATCH = 20                # 一次最多给几条回复，其余下次给：机器人多的 PR 会有上百条
 OVERDUE_AFTER = 6 * 3600        # 卡着这么久（或上次确认过去这么久）就列出来重看，也是超时清单的投递间隔
 PAUSED_EVERY = 24 * 3600        # 搁置的每天过一遍
@@ -188,7 +189,7 @@ def conditions(card) -> str:
 def ordered(lists: dict) -> dict:
     """清单收尾：超时的跨空间一起排（没写理由的在前，再按等得久），去掉空清单。"""
     lists["overdue"].sort(key=lambda e: (bool(e.get("needed_for")), e.get("_since", 0)))
-    for entry in lists["overdue"] + lists.get("replies", []) + lists.get("leads", []):
+    for entry in lists["overdue"] + lists.get("replies", []) + lists.get("leads", []) + lists.get("answered", []):
         for private in ("_since", "_at", "_mark"):
             entry.pop(private, None)
     return {kind: entries for kind, entries in lists.items() if entries}
@@ -557,7 +558,7 @@ class Store:
         """一个空间当前的四张清单（不动任何记录）。cleared 和 dead 只列还没告诉过负责人的。"""
         now, name = self.now(), space["name"]
         told = {(r["kind"], r["key"], r["mark"]) for r in db.execute("SELECT kind,key,mark FROM told WHERE space_id=?", (space_id,))}
-        out = {"leads": [], "replies": [], "overdue": [], "paused": [], "cleared": [], "dead": []}
+        out = {"leads": [], "answered": [], "replies": [], "overdue": [], "paused": [], "cleared": [], "dead": []}
         for card in space["cards"]:
             if card["state"] == "done":
                 continue
@@ -566,6 +567,11 @@ class Store:
                 for row in db.execute("SELECT * FROM leads WHERE space_id=? AND key=? ORDER BY id", (space_id, card["key"])):
                     if ("lead", card["key"], str(row["id"])) not in told:
                         out["leads"].append({**base, "lead": row["line"], "based_on": json.loads(row["basis"]), "_mark": str(row["id"])})
+            answered = self._answered(db, space_id, card, now)
+            if answered:
+                out["answered"].append({**base, "waiting_on": clip(card["waiting_on"], 120), "author": answered["author"],
+                                        "at": time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(answered["at"])),
+                                        "link": answered["link"], "_mark": f"{answered['link']} {answered['id']}"})
             listed_here = set()
             for url in sorted(reply_links(card)) if card["state"] != "paused" else ():
                 for row in db.execute("SELECT r.* FROM replies r JOIN reply_watch w ON w.url=r.url AND r.at>=w.since"
@@ -593,9 +599,21 @@ class Store:
                                        **({"hours": int((now - since) / 3600)} if since else {}), "_since": since})
         return out
 
+    def _answered(self, db, space_id, card, now):
+        """waiting_on 里的链接上有人（非机器人）回了话，过了一阵这句还没改、也没确认过：返回最新那条回复。"""
+        urls = links_in([], card["waiting_on"])
+        if card["state"] == "paused" or not urls:
+            return None
+        written = db.execute("SELECT MAX(at) FROM changes WHERE space_id=? AND task=? AND kind='task' AND field='waiting_on'",
+                             (space_id, card["key"])).fetchone()[0]
+        return db.execute(
+            f"SELECT r.* FROM replies r JOIN reply_watch w ON w.url=r.url AND r.at>=w.since WHERE w.space_id=? AND w.key=?"
+            f" AND w.url IN ({','.join('?' * len(urls))}) AND r.bot=0 AND r.at>? AND r.at<=? ORDER BY r.at DESC LIMIT 1",
+            (space_id, card["key"], *urls, max(written or 0, card["checked_at"]), now - ANSWERED_AFTER)).fetchone()
+
     def _deliver(self, db, spaces, scope, session):
         """投递给负责空间的会话（没人认领时是任何 agent）：解开和关掉的立刻给一次，超时的最多 6 小时一批，搁置的一天一批。"""
-        now, out = self.now(), {"leads": [], "replies": [], "overdue": [], "paused": [], "cleared": [], "dead": []}
+        now, out = self.now(), {"leads": [], "answered": [], "replies": [], "overdue": [], "paused": [], "cleared": [], "dead": []}
 
         def told(space_id, kind, key="", mark=""):
             db.execute("INSERT OR REPLACE INTO told VALUES(?,?,?,?,?)", (space_id, kind, key, mark, now))
@@ -620,6 +638,12 @@ class Store:
             for entry in lists["leads"]:
                 told(ident, "lead", entry["key"], entry["_mark"])
                 out["leads"].append(entry)
+            for entry in lists["answered"]:      # 新回复马上提；一直没改的话和超时清单一样隔一阵再提
+                last = db.execute("SELECT at FROM told WHERE space_id=? AND kind='answered' AND key=? AND mark=?",
+                                  (ident, entry["key"], entry["_mark"])).fetchone()
+                if not last or now - last["at"] >= OVERDUE_AFTER:
+                    told(ident, "answered", entry["key"], entry["_mark"])
+                    out["answered"].append(entry)
             for entry in lists["cleared"]:
                 told(ident, "cleared", entry["key"], conditions(cards[entry["key"]]))
                 out["cleared"].append(entry)
@@ -1072,7 +1096,7 @@ class Store:
         return row["value"] if row else default
 
     def _scan_on(self, db) -> bool:
-        return self._get(db, "scan_enabled", "1") == "1"        # 配了扫描器就是开着
+        return self._get(db, "scan_enabled", "0") == "1"        # 默认关：配了、有密钥也要人在设置面板里打开
 
     def _scan_status(self, db):
         """没有扫描器在报到（没配置）返回 None：页面上就没有这个开关。"""
@@ -1939,7 +1963,7 @@ class Store:
                             for c in s["cards"] if c["cleared"] and c["state"] != "paused"]
             lists = [self._review(db, ident, s) for ident, s in spaces.items() if only is None or ident == only]
             merged = {kind: [e for one in lists for e in one[kind]]
-                      for kind in ("leads", "replies", "overdue", "paused", "cleared", "dead")}
+                      for kind in ("leads", "answered", "replies", "overdue", "paused", "cleared", "dead")}
             merged["replies"] = batch(merged["replies"])
             out["review"] = ordered(merged)
             for entry in out["review"].get("replies", []):      # 看现状只给开头，全文在取件时给

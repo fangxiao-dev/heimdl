@@ -61,6 +61,7 @@ The board keeps six lists for whoever runs a space. They are worked out when rea
 | `paused` | Paused tasks, marked when what they waited for has arrived | All together, once a day |
 | `cleared` | Cleared tasks the session running the space has not been told about | Once |
 | `dead` | Awaited links closed without merging, likewise | Once |
+| `answered` | Tasks whose `waiting_on` names a link where a person replied at least an hour ago, and the text has not been rewritten since | At once, then every 6 hours until the text changes or the task is confirmed |
 | `leads` | Guesses by the [model scan](#model-scan) that a blocked task may be able to move | Once each |
 | `replies` | New comments on the links tasks are waiting on, see below | Once each, oldest first, at most 20 at a time; `more` on the last says how many are left |
 
@@ -80,7 +81,7 @@ One read covers the newest 100 conversation comments and the newest 50 reviews w
 
 ### Model scan
 
-Optional. It runs when the launcher configuration has `scan` and there is an API key; the settings panel can turn it off, separately from the session digest. The board, not the adapter, decides when a call is made, what goes in and what is kept.
+Optional, and **off by default**. It calls a model only when the launcher configuration has `scan`, there is an API key, and somebody has switched it on in the settings panel, separately from the session digest. The switch is on the page: MCP and the command line have no way to set it. The server cannot tell the page from another program on the same machine, so this keeps agents from switching it on by the tools they are given; it is not a security boundary. The board, not the adapter, decides when a call is made, what goes in and what is kept.
 
 - **When.** Only if some task is blocked and there is a record not yet sent, and at most every 2 hours. The attempt is recorded before the request is handed out, so restarts and failures add no calls. Nothing from before the scanner first appeared is sent, nor from while it was switched off, had no key or was not running for more than five minutes; nor changes made while nothing was blocked, which is checked about once a minute.
 - **What goes in.** The blocked tasks (title, what it waits for, `needed_for`, age), titles of the pull requests they wait on, and the oldest unsent records: content changes of tasks, decisions, messages, pull request states and replies. At most 48,000 characters. Tasks take at most half; when there are too many, the longest-waiting ones are listed. Records are sent whole and the rest next time, and only one that does not fit beside the tasks is cut. A call the model did not answer leaves its records to be sent again, three times at most; then they are skipped and the settings panel says so.

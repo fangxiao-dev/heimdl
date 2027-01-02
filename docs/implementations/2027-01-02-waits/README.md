@@ -70,7 +70,7 @@ A comment newer than the wait, not seen before, becomes a `replies` entry with a
 
 ## Model scan (optional)
 
-A separate adapter. It is on when the launcher configuration has a `scan` entry and there is an API key; the settings panel can turn it off. Without the entry it does not exist. The user brings their own key, and one sentence in the README or the settings panel says what is sent to the model provider.
+A separate adapter. It is off by default: it calls a model when the launcher configuration has a `scan` entry, there is an API key and somebody has switched it on in the settings panel. Without the entry it does not exist. The user brings their own key, and one sentence in the README or the settings panel says what is sent to the model provider.
 
 **When.** At most every 2 hours, and only if some task is blocked and there is at least one record not yet sent. The time of the last attempt and the position reached are stored, so restarts and failures do not add calls.
 

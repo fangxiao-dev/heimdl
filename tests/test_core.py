@@ -3109,6 +3109,37 @@ class Replies(Base):
         self.assertNotIn("overdue", self.store.brief()["review"])      # 超时清单照旧不列这两张
         self.assertEqual(sorted(self.take()), ["话1", "话2"])
 
+    def test_a_reply_the_wait_text_never_caught_up_with_is_pointed_out(self):
+        answered = lambda: [e["key"] for e in self.store.brief()["review"].get("answered", [])]
+        told = lambda: [e["key"] for e in self.store.inbox("boss", session="boss", review=True).get("review", {}).get("answered", [])]
+        self.put("b", title="记账的取舍", waiting_on=f"对方在 {self.ISSUE} 选少记还是多记", stage="等对方选")
+        self.clock.t += 5 * 3600
+        self.read(self.said("1", words="按现状合"), self.said("9", words="自动评审", bot=True), url=self.ISSUE)
+        self.read(self.said("8"))       # a 只在 waits_for_prs 里等 PR，不归这条管
+        self.clock.t += 1800
+        self.put("b", status="对方选了按现状合", stage="等合入")      # 别处都改了，等待那句没改
+        self.assertEqual(answered(), [])      # 还没过一阵
+        self.clock.t += 2400
+        self.assertEqual((answered(), told(), told()), (["b"], ["b"], []))
+        entry = self.store.brief()["review"]["answered"][0]
+        self.assertEqual((entry["author"], entry["link"], "选少记还是多记" in entry["waiting_on"]), ("someone", self.PR + "#1", True))
+        self.clock.t += 6 * 3600
+        self.assertEqual(told(), ["b"])       # 一直没改就隔一阵再提
+        self.put("b", waiting_on=f"等对方合 {self.ISSUE}")
+        self.assertEqual(answered(), [])
+        self.clock.t += 60
+        self.read(self.said("2"), url=self.ISSUE)
+        self.clock.t += 3600
+        self.assertEqual(told(), ["b"])
+        self.store.recheck("p", "甲", ["b"])
+        self.clock.t += 7 * 3600
+        self.assertEqual((answered(), told()), ([], []))      # 确认过就不再提
+        self.read(self.said("3"), url=self.ISSUE)
+        self.clock.t += 3600
+        self.assertEqual(answered(), ["b"])
+        self.put("b", state="paused")
+        self.assertEqual(answered(), [])
+
     def test_new_ones_once_each_and_only_since_the_wait_began(self):
         start = self.clock.t
         self.clock.t += 3600
@@ -3225,6 +3256,7 @@ class Scan(Base):
         self.store = Store(self.db, self.clock)
         self.store.update("p", "甲", intro="一摊事", tasks=[{"key": "a", "title": "等回信", "waiting_on": "法务回信"},
                                                          {"key": "b", "title": "另一件"}])
+        self.store.settings("user", scan_enabled=True)       # 默认是关的
         self.assertIsNone(self.begin())      # 第一次见到扫描器：从现在看起
 
     def put(self, key, **fields):
@@ -3251,6 +3283,17 @@ class Scan(Base):
 
     def shown(self):
         return self.store.brief()["review"].get("leads", [])
+
+    def test_off_until_a_person_switches_it_on_and_off_survives_restarts(self):
+        store = Store(Path(self.tmp.name) / "fresh.db", self.clock)
+        store.update("p", "甲", intro="事", tasks=[{"key": "a", "title": "等", "waiting_on": "外部"}])
+        for change in ("一", "二"):
+            self.assertEqual(store.scan_begin("scan", True), {"request": None})
+            self.assertFalse(store.spaces()["scan"]["enabled"])
+            store.update("p", "甲", tasks=[{"key": "a", "status": change}])
+            self.clock.t += 3 * self.HOUR
+            store = Store(store.path, self.clock)       # 重启不会变回开
+        self.assertEqual(store.scan_begin("scan", True), {"request": None})
 
     def test_no_call_without_something_blocked_and_something_new(self):
         self.assertIsNone(self.begin(hours=3))      # 打开以后什么都没变
@@ -3399,7 +3442,7 @@ class Scan(Base):
         self.store.settings("user", scan_enabled=False)
         self.store.settings("user", scan_enabled=True)
         self.assertFalse(self.store.spaces()["digest"]["enabled"])
-        self.assertEqual([c["text"] for c in self.store.changes(0)["changes"] if c["kind"] == "scan"], ["关闭了模型扫描", "开启了模型扫描"])
+        self.assertEqual([c["text"] for c in self.store.changes(0)["changes"] if c["kind"] == "scan"], ["开启了模型扫描", "关闭了模型扫描", "开启了模型扫描"])
         self.clock.t += 301
         self.assertIsNone(self.store.spaces()["scan"])      # 扫描器没在报到：页面上没有开关
         with self.assertRaisesRegex(ValueError, "scan_enabled"):

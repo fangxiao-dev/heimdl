@@ -121,7 +121,7 @@ python src/heimdl/run.py --config run.json
 - `claude_code` reads background session state. Map a registered name to a job id, or set `discover` to the number of hours to pick up live sessions automatically.
 - `hermes` reports a question the proxy asked in chat. It reads a small file that a hook on the host writes.
 
-**Model scan.** Add `"scan": {}` to `run.json` and, with an API key (`DEEPSEEK_API_KEY`), a model looks for blocked tasks that may be able to move, at most every two hours, and leaves leads for your agent. It sends blocked tasks, new changes, the comments read on their links and pull request titles to the model provider, so they leave this machine. The settings panel can turn it off. Without the entry it does not exist.
+**Model scan.** Add `"scan": {}` to `run.json`, provide an API key (`DEEPSEEK_API_KEY`) and switch it on in the settings panel: a model then looks for blocked tasks that may be able to move, at most every two hours, and leaves leads for your agent. It is **off by default**, and agents have no command to switch it on. Switched on, it sends blocked tasks, new changes, the comments read on their links and pull request titles to the model provider, so they leave this machine. Without the entry it does not exist.
 
 **Session digest.** `claude_code` can ask an inexpensive model for a one-line summary of each session. It is **off by default**. Turning it on sends session names and recent messages to the model provider.
 
