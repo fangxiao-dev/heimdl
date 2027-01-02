@@ -53,6 +53,8 @@ TASK_TEXT = ("title", "status", "next", "waiting_on", "state", "group", "stage",
 CONTENT_FIELDS = ("title", "status", "next", "stage", "waiting_on", "waits_for", "waits_for_prs", "needed_for")     # 写了就盖掉任务内容的字段
 TASK_LISTS = ("related", "sessions", "prs", "waits_for", "waits_for_prs")
 LIST_OPS = tuple(f"{op}_{name}" for name in TASK_LISTS for op in ("add", "remove"))
+WAITING_GONE = 24 * 3600        # 没挂任务的会话：同一句话等这么久，页面上自动清掉
+STOPPED_GONE = 3600             # 读不到等停着的，这么久没变化就清掉；在跑的和空间负责人不清
 REPLY_MAX = 4000                # 一条回复最多存多少字
 SCAN_EVERY = 2 * 3600           # 两次模型扫描最少隔这么久
 SCAN_LIMIT = 48_000             # 一次请求里的资料最多这么多字
@@ -107,6 +109,10 @@ CREATE TABLE IF NOT EXISTS leads (id INTEGER PRIMARY KEY, space_id INTEGER NOT N
   records TEXT NOT NULL, basis TEXT NOT NULL, at REAL NOT NULL, UNIQUE (space_id, key, records));      -- 扫描给的线索
 CREATE TABLE IF NOT EXISTS scan_usage (day TEXT PRIMARY KEY, calls INTEGER NOT NULL, in_tokens INTEGER NOT NULL,
   out_tokens INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS user_archive (kind TEXT NOT NULL, space_id INTEGER NOT NULL, key TEXT NOT NULL, at REAL NOT NULL,
+  PRIMARY KEY (kind, space_id, key));      -- 人收起来的空间和任务；只由页面写，不改主控的内容
+CREATE TABLE IF NOT EXISTS user_dismissed (session TEXT PRIMARY KEY, mark TEXT NOT NULL, at REAL NOT NULL,
+  gone INTEGER NOT NULL);      -- 人删掉的未归类会话记录；gone=0 是撤销过删除，不再自动清
 CREATE TABLE IF NOT EXISTS pr_last (url TEXT PRIMARY KEY, state TEXT NOT NULL, ci TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS pr_extra (url TEXT PRIMARY KEY, review TEXT NOT NULL, mergeable TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS owners (space_id INTEGER PRIMARY KEY, session TEXT NOT NULL, by TEXT NOT NULL, at REAL NOT NULL);
@@ -176,6 +182,19 @@ def links_in(waits: list, words: str) -> set[str]:
     """等的 PR 链接和文字里写的完整链接。链接到第一个非 ASCII 字符为止，去掉锚点、参数和句末标点。"""
     found = (re.match(r"https://[!-~]+", url) for url in waits + LINK.findall(words))
     return {m[0].split("#")[0].split("?")[0].rstrip("/.,;:!\"'>]") for m in found if m}
+
+
+def session_mark(fact) -> str:
+    return json.dumps([fact["state"], fact["question"]], ensure_ascii=False)
+
+
+def unarchived(space: dict, ident: int, archived: set) -> dict:
+    """页面上看的空间：收起来的任务不出现，只挂在它们上面的会话提醒也不算。"""
+    cards = [c for c in space["cards"] if ("task", ident, c["key"]) not in archived]
+    shown = {c["key"] for c in cards}
+    said = [{**m, "tasks": [x for x in m["tasks"] if x["key"] in shown]} for m in space["session_mismatches"]
+            if not m["tasks"] or any(x["key"] in shown for x in m["tasks"])]
+    return {**space, "cards": cards, "session_mismatches": said}
 
 
 def reply_links(card) -> set[str]:
@@ -704,6 +723,7 @@ class Store:
                 (space_id, task, question, text_of(background, "background"), options,
                  text_of(suggestion, "suggestion"), session, self.now(), by, asking)).lastrowid
             self._log(db, by, space_id, task, "decision", f"d{ident}", "asked", "", question)
+            db.execute("DELETE FROM user_archive WHERE space_id=? AND (kind='space' OR key=?)", (space_id, task))      # 待定不能藏着
             return {**self._decision(db, ident), "wrote": self._wrote(db, mark)}
 
     def answer(self, by, id, choice=None, note=None, via="page", result=None, session=None):
@@ -1093,6 +1113,83 @@ class Store:
                     db.execute("UPDATE digests SET mark=?,summary=?,hint=?,kind=?,at=?,attempted_at=?,failed=0"
                                " WHERE session=?", (*value, now, now, name))
             return {"digest": self._digest_status(db)}
+
+    # ---- 人在页面上收拾看板：归档、放回、删掉没主的会话记录 ----
+    # 单独存，主控写的内容一个字不动。agent 的工具不提供这些；服务端分不清页面和本机别的程序（见 ADR 0010）。
+
+    def _archived(self, db) -> set[tuple]:
+        return {(r["kind"], r["space_id"], r["key"]) for r in db.execute("SELECT kind,space_id,key FROM user_archive")}
+
+    def _archived_list(self, db) -> list[dict]:
+        return [dict(r) for r in db.execute(
+            "SELECT a.kind, s.name AS space, a.key, COALESCE(t.title, s.name) AS title, a.at FROM user_archive a"
+            " JOIN spaces s ON s.id=a.space_id LEFT JOIN tasks t ON a.kind='task' AND t.space_id=a.space_id AND t.key=a.key"
+            " ORDER BY a.at DESC, a.rowid DESC")]
+
+    def _archive_key(self, db, space, task) -> tuple[str, int, str]:
+        space_id = self._space(db, space)["id"]
+        key = text_of(task, "task").strip()
+        if key:
+            self._task(db, space_id, key)
+        return ("task" if key else "space"), space_id, key
+
+    def archive(self, by, space, task=None):
+        """收起一件任务或一个空间。有要拍板人定的事不给收：收了就看不见了。"""
+        text_of(by, "by", True)
+        with self._db() as db:
+            kind, space_id, key = self._archive_key(db, space, task)
+            waiting = db.execute("SELECT COUNT(*) FROM decisions WHERE space_id=? AND withdrawn=0 AND answered_at IS NULL"
+                                 " AND done_at IS NULL AND (?='' OR task=?)", (space_id, key, key)).fetchone()[0]
+            if waiting:
+                raise ValueError(self.t("core.cantArchive", n=waiting))
+            db.execute("INSERT OR REPLACE INTO user_archive VALUES(?,?,?,?)", (kind, space_id, key, self.now()))
+            return {"archived": self._archived_list(db)}
+
+    def unarchive(self, by, space, task=None):
+        text_of(by, "by", True)
+        with self._db() as db:
+            db.execute("DELETE FROM user_archive WHERE kind=? AND space_id=? AND key=?", self._archive_key(db, space, task))
+            return {"archived": self._archived_list(db)}
+
+    def _since(self, db, name, fact) -> float:
+        """这个会话的状态或问句最后一次变化是什么时候。"""
+        at = db.execute("SELECT MAX(at) FROM changes WHERE kind='session' AND ref=?", (name,)).fetchone()[0]
+        return at or fact["progress_at"] or fact["read_at"] or self.now()
+
+    def _hidden(self, db, name, fact) -> bool:
+        """没挂任务、不管空间的会话，页面上还要不要它：人删了，或停得、等得太久了。状态或问句一变就重新出现。"""
+        row = db.execute("SELECT mark,gone FROM user_dismissed WHERE session=?", (name,)).fetchone()
+        if row and row["mark"] == session_mark(fact):
+            return bool(row["gone"])
+        if fact["state"] == "running":
+            return False
+        return self.now() - self._since(db, name, fact) >= (WAITING_GONE if fact["waiting"] else STOPPED_GONE)
+
+    def _orphan(self, db, name) -> bool:
+        """没主的会话：没挂在没收口的任务上，也不负责任何空间。"""
+        return not self._owned(db, name) and not any(
+            name in json.loads(r["sessions"]) for r in db.execute("SELECT sessions FROM tasks WHERE state<>'done'"))
+
+    def dismiss(self, by, session):
+        """删掉看板上这条没主的会话记录；会话本身不动。"""
+        text_of(by, "by", True)
+        name = text_of(session, "session", True).strip()
+        with self._db() as db:
+            if not self._orphan(db, name):
+                raise ValueError(self.t("core.notOrphan"))
+            fact = self._fact(db, name)
+            if fact["state"] == "running":
+                raise ValueError(self.t("core.stillRunning"))
+            db.execute("INSERT OR REPLACE INTO user_dismissed VALUES(?,?,?,1)", (name, session_mark(fact), self.now()))
+            return {"hidden": self._hidden(db, name, fact)}
+
+    def restore(self, by, session):
+        """撤销删除：留下它，直到它变过才重新按时限算。"""
+        text_of(by, "by", True)
+        name = text_of(session, "session", True).strip()
+        with self._db() as db:
+            db.execute("UPDATE user_dismissed SET gone=0 WHERE session=?", (name,))
+            return {"hidden": self._hidden(db, name, self._fact(db, name))}
 
     # ---- 模型扫描：只出线索，不改任何任务 ----
 
@@ -1525,11 +1622,14 @@ class Store:
                 for ident in owned:
                     spaces[ident]["owner_asks"] += [{**m, "tasks": []} for m in self._asks(db, fact, ident)]
                 continue
+            if not owned and self._hidden(db, name, fact):
+                continue
             space_id = self._home_of(db, name, fact["cwd"])[0]
             found = []
             if fact["state"] == "running" or fact["waiting"]:
                 found.append({"kind": "unattached", "session": name, "loud": False, "text": self.t("mm.unattached", name=name)})
-            entry = {**fact, "mismatches": found + self._asks(db, fact, space_id)}
+            entry = {**fact, "mismatches": found + self._asks(db, fact, space_id), "since": self._since(db, name, fact),
+                     "deletable": not owned and fact["state"] != "running"}
             (spaces[space_id]["unassigned"] if space_id in spaces else homeless).append(entry)
         for item in decisions + messages:
             item.pop("space_id")        # 只在分组时用
@@ -1909,8 +2009,11 @@ class Store:
     def spaces(self):
         with self._db(False) as db:
             spaces, homeless = self._board(db)
-            out = []
-            for space in spaces.values():
+            out, archived = [], self._archived(db)
+            for ident, space in spaces.items():
+                if ("space", ident, "") in archived:
+                    continue
+                space = unarchived(space, ident, archived)
                 decisions = [d for c in space["cards"] for d in c["decisions"]] + space["loose"]
                 waiting = {f["name"] for c in space["cards"] for f in c["facts"] if f["waiting"]}
                 opened = sorted((d for d in decisions if d["status"] == "open"),
@@ -1931,26 +2034,29 @@ class Store:
                     "unreadable": len({f["name"] for f in facts if f["state"] == "unreadable"}),
                 })
             out.sort(key=lambda s: (not s["pending"], not s["mismatches"], -(s["changed_at"] or 0)))
-            return {"lang": self.lang, "spaces": out, "unassigned": homeless, "digest": self._digest_status(db),
+            return {"lang": self.lang, "spaces": out, "unassigned": homeless, "digest": self._digest_status(db), "archived": self._archived_list(db),
                     "scan": self._scan_status(db), "user": self.user, "link_schemes": list(self.link_schemes),
                     "cursor": self._cursor(db), "now": self.now()}
 
     def space(self, name):
         with self._db(False) as db:
             space_id = self._space(db, name)["id"]
-            value = self._board(db)[0][space_id]
+            archived = self._archived(db)
+            value = unarchived(self._board(db)[0][space_id], space_id, archived)
             born = {r["key"]: r["rowid"] for r in db.execute("SELECT rowid,key FROM tasks WHERE space_id=?", (space_id,))}
             groups, queued = self._layout(value["cards"], born)
             return {**{k: v for k, v in value.items() if k not in ("cards", "loose")},
                     "tasks": value["cards"], "groups": groups, "queued": queued, "decisions": value["loose"],
                     "tucked": self._tucked(value), "graph": self._graph(value["cards"]),
-                    "cursor": self._cursor(db), "now": self.now()}
+                    "archived": ("space", space_id, "") in archived, "cursor": self._cursor(db), "now": self.now()}
 
     def task(self, space, task):
         with self._db(False) as db:
             space_id = self._space(db, space)["id"]
             self._task(db, space_id, task)
             card = next(c for c in self._board(db)[0][space_id]["cards"] if c["key"] == task)
+            if ("task", space_id, task) in self._archived(db):
+                card["archived"] = True
             card["decisions"] = [self._decision(db, r["id"]) for r in db.execute(
                 "SELECT id FROM decisions WHERE space_id=? AND task=? ORDER BY id", (space_id, task))]
             card["messages"] = [self._message(db, r["id"]) for r in db.execute(
@@ -1975,6 +2081,10 @@ class Store:
             out = {"tasks": [{k: r[k] for k in r.keys() if k not in ("group", "stage") or r[k]} for r in db.execute(
                 'SELECT s.name AS space,t.key,t.title,t."group",t.stage FROM tasks t JOIN spaces s ON s.id=t.space_id'
                 " WHERE t.state<>'done' AND (? IS NULL OR s.id=?) ORDER BY s.name,t.key", args)]}
+            archived = self._archived_list(db)
+            for entry in out["tasks"]:
+                if any(a["kind"] == "task" and (a["space"], a["key"]) == (entry["space"], entry["key"]) for a in archived):
+                    entry["archived"] = True
             out["decisions"] = []
             for row in db.execute("SELECT id FROM decisions WHERE done_at IS NULL AND (? IS NULL OR space_id=?)"
                                   " ORDER BY id", args).fetchall():
@@ -1993,6 +2103,9 @@ class Store:
                 entry["outside_text"] = clip(entry["outside_text"], 200)
             out["spaces"] = [{**{k: spaces[r["id"]][k] for k in ("name", "intro", "project_dir", "owner")}} for r in db.execute(
                 "SELECT id FROM spaces WHERE (? IS NULL OR id=?) ORDER BY name", args)]
+            for entry in out["spaces"]:
+                if any(a["kind"] == "space" and a["space"] == entry["name"] for a in archived):
+                    entry["archived"] = True
             if space:       # 只在看一个空间时列：哪些 key 用过了
                 out["closed"] = [dict(r) for r in db.execute(
                     "SELECT key,title FROM tasks WHERE space_id=? AND state='done' ORDER BY key", (only,))]

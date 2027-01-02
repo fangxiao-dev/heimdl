@@ -15,3 +15,4 @@ Do not rewrite an accepted record. If the decision changes, add a new one and ma
 | [0007](0007-checked-waits-are-fields.md) | Store checked waits as fields |
 | [0008](0008-reminders-are-pulled-by-the-proxy.md) | Send reminders about waits to the proxy, not the page |
 | [0009](0009-desktop-sessions-share-the-adapter.md) | Read desktop sessions in the session adapter |
+| [0010](0010-tidying-is-the-persons.md) | Keep archiving and deleting apart from what agents write |

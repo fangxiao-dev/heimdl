@@ -617,7 +617,7 @@ class Scan(Model):
         files = [APP / "mcp_server.py", APP / "tb.py", APP / "client.py", *(APP / "adapters").glob("*.py")]
         for path in files:
             text = path.read_text(encoding="utf-8")
-            for word in ("/api/settings", "scan_enabled", "digest_enabled"):
+            for word in ("/api/settings", "scan_enabled", "digest_enabled", "/api/archive", "/api/unarchive", "/api/dismiss", "/api/restore"):
                 self.assertNotIn(word, text, path.name)
 
     def test_without_a_key_nothing_is_asked_of_the_model(self):

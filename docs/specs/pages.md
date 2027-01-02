@@ -10,6 +10,20 @@ One card for each space: name, overall progress, and the most urgent decision if
 
 Back, the space name and the view switch share one line; the switch moves to its own line when they do not fit. The overall progress sits below. The header does not count the decisions waiting: they are visible in the list, in yellow.
 
+## Tidying
+
+There is one kind of card. A space is a card; an unassigned session that needs attention is a card too, with its name, how long it has been waiting, and its question in the same bar a space uses for a decision. Unassigned sessions that need nothing stay behind the flag beside the heading.
+
+Actions that arrange the board are behind one control, the “…” at the top right of the thing they act on, always visible.
+
+| On | Actions |
+|---|---|
+| A space card, a task row, a row in the queue | Archive. Greyed, with the reason, while a question on it needs the user |
+| An unassigned session | Delete. Greyed, with the reason, while it runs or if it runs a space |
+| The page heading | Archived: the list of everything put away, each with Restore |
+
+An action says it was done only after the server reports it. Archiving and deleting can be undone from the message that reports them, and undo reverses only that one action. The rules for what comes back by itself are in [ADR 0010](../adr/0010-tidying-is-the-persons.md).
+
 ## Open the chat
 
 When the session that claimed a space reports a link, the space page header and the task drawer show **Open chat**. Nothing is shown without one, and the home page says nothing about it. The link is there whether or not that session is on duty.
