@@ -37,7 +37,7 @@ A write returns what was stored. `update`, `ask`, `answer`, `done`, `claim` and 
 | `POST /api/facts/prs` | `by prs[{url, state, ci, title, error, review, mergeable}]` |
 | `POST /api/facts/digest` | `by available results[]` |
 | `POST /api/scan` | `by available`. Returns `request`: what to ask the model now, or `null`. Asking for it records the time |
-| `POST /api/facts/scan` | `by`; `leads[]` of `{task, line, records[]}`, `usage{in, out}`, `error`, `answered` |
+| `POST /api/facts/scan` | `by`, `batch` (from the request); `leads[]` of `{task, line, records[]}`, `usage{in, out}`, `error`, `answered` |
 
 ### Task fields
 

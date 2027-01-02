@@ -56,7 +56,7 @@ def run_once(url: str, model: str = digest.MODEL, endpoint: str = digest.ENDPOIN
     request = call(url, "/api/scan", {"by": "scan", "available": bool(key)})["request"]
     if not request:
         return
-    result = {"by": "scan"}
+    result = {"by": "scan", "batch": request["batch"]}
     try:
         result["leads"], result["usage"] = (ask or ask_model)(key, request, model, endpoint)
     except digest.DigestError as exc:       # 带着用量＝模型答了，只是不能用：同一批再问也是白花钱

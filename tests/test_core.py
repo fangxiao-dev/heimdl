@@ -3216,12 +3216,21 @@ class Scan(Base):
     def put(self, key, **fields):
         self.store.update("p", "甲", tasks=[{"key": key, **fields}])
 
-    def begin(self, available=True, hours=0):
+    def begin(self, available=True, hours=0, away=False):
+        """away=False：这几个小时扫描器一直在（真的每分钟问一次）。"""
         self.clock.t += hours * self.HOUR
-        return self.store.scan_begin("scan", available)["request"]
+        if hours and not away:
+            db = sqlite3.connect(self.db)
+            db.execute("UPDATE settings SET value=? WHERE key='scan_alive_at'", (str(self.clock.t),))
+            db.commit()
+            db.close()
+        request = self.store.scan_begin("scan", available)["request"]
+        if request:
+            self.batch = request["batch"]
+        return request
 
     def done(self, *leads, **more):
-        return self.store.report_scan("scan", list(leads), **more)["added"]
+        return self.store.report_scan("scan", more.pop("batch", self.batch), list(leads), **more)["added"]
 
     def values(self, request):
         return [r.get("value") or r.get("text") for r in request["records"]]
@@ -3306,6 +3315,54 @@ class Scan(Base):
         number = self.begin(hours=3)["records"][0]["n"]
         self.put("a", waiting_on="")      # 模型还没答，它已经不等了
         self.assertEqual(self.done({"task": "t1", "line": "晚了", "records": [number]}), 0)
+
+    def test_a_late_answer_cannot_touch_the_next_batch(self):
+        self.put("b", status="一")
+        first = self.begin()
+        self.put("b", status="二")
+        second = self.begin(hours=3)
+        lead = {"task": "t1", "line": "看看", "records": [second["records"][-1]["n"]]}
+        self.assertEqual(self.done(lead, batch=first["batch"]), 0)
+        self.assertEqual(self.done(lead), 1)
+
+    def test_nothing_from_a_stretch_without_the_scanner_or_while_nothing_was_blocked(self):
+        self.clock.t += 60
+        self.put("b", status="断开时写的")
+        self.clock.t += 60
+        self.assertIsNone(self.begin(hours=3, away=True))
+        self.put("b", status="回来之后")
+        self.assertEqual(self.values(self.begin()), ["回来之后"])
+        self.done()
+        self.put("a", waiting_on="")
+        self.assertIsNone(self.begin(hours=0.5))       # 冷却期里也看有没有卡着的
+        self.put("b", status="没人卡着时")
+        self.assertIsNone(self.begin())
+        self.put("a", waiting_on="又要等", group="整理")
+        self.put("b", group="整理", sessions=["s"])
+        self.assertEqual(self.values(self.begin(hours=2)), ["又要等"])      # 分组、会话不算内容
+
+    def test_a_batch_that_never_gets_an_answer_is_dropped(self):
+        self.put("b", status="一")
+        for n in range(3):
+            self.assertEqual(self.values(self.begin(hours=3)), ["一"])
+            self.done(error="接口 400", answered=False)
+        self.assertIn("跳过", self.store.spaces()["scan"]["error"])
+        self.assertIsNone(self.begin(hours=3))
+
+    def test_the_limit_holds_as_sent_and_a_line_is_one_line(self):
+        for n in range(200):
+            self.put(f"w{n}", title="任" * 100, waiting_on="<" * 100)
+        self.store.settings("user", scan_enabled=False)      # 建卡那些记录不看
+        self.store.settings("user", scan_enabled=True)
+        self.put("b", status="新" + "<" * 30_000)
+        request = self.begin(hours=3)
+        text = json.dumps(request, ensure_ascii=False)
+        self.assertLessEqual(len(text) + 5 * text.count("<"), 48_000)
+        self.assertLess(len(request["tasks"]), 200)
+        self.assertTrue(request["records"][-1]["value"].endswith("…"))
+        self.done({"task": "t1", "line": "第一句\n" + "长" * 300, "records": [request["records"][0]["n"]]})
+        line = self.shown()[0]["lead"]
+        self.assertEqual((len(line), "\n" in line), (121, False))
 
     def test_records_go_whole_and_the_rest_next_time(self):
         for n in range(30):

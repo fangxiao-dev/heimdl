@@ -555,12 +555,12 @@ function renderSettings(force) {
   const ae = document.activeElement, keep = ae && box.contains(ae) && ae.dataset.k;
   box.replaceChildren(...[
     h('label', { class: 'sw' }, h('input', { type: 'checkbox', 'data-k': 'on', checked: dg.enabled && dg.available, disabled: off, onchange: (e) => saveDigest({ digest_enabled: e.target.checked, digest_interval: dg.interval }) }), h('span', null, tx('ui.readSessions'))),
-    !dg.available && h('p', { class: 'hint' }, tx('ui.noKey')),
+    !dg.available && h('p', { class: 'hint' }, tx(sc && sc.available ? 'ui.noDigest' : 'ui.noKey')),
     h('p', { class: 'hint' }, tx('ui.digestHint')),
     h('div', { class: 'seg' }, INTERVALS.map((m) => h('button', { type: 'button', 'data-k': 'i' + m, 'aria-pressed': String(dg.interval === m * 60), disabled: off, onclick: () => { if (dg.interval !== m * 60) saveDigest({ digest_enabled: !!dg.enabled, digest_interval: m * 60 }); } }, tx('ui.minutes', { n: m })))),
     h('p', { class: 'usage' }, tx('ui.usage', { n: dg.calls_today, input: dg.in_tokens_today, output: dg.out_tokens_today })),
     dg.error && h('p', { class: 'hint warnt' }, dg.error),
-    sc && h('label', { class: 'sw next' }, h('input', { type: 'checkbox', 'data-k': 'scan', checked: sc.enabled && sc.available, disabled: !sc.available || busy, onchange: (e) => saveDigest({ scan_enabled: e.target.checked }) }), h('span', null, tx('ui.scanLabel'))),
+    sc && h('label', { class: 'sw next' }, h('input', { type: 'checkbox', 'data-k': 'scan', checked: sc.enabled, disabled: busy, onchange: (e) => saveDigest({ scan_enabled: e.target.checked }) }), h('span', null, tx('ui.scanLabel'))),
     sc && !sc.available && h('p', { class: 'hint' }, tx('ui.noKey')),
     sc && h('p', { class: 'hint' }, tx('ui.scanHint')),
     sc && h('p', { class: 'usage' }, tx('ui.usage', { n: sc.calls_today, input: sc.in_tokens_today, output: sc.out_tokens_today })),
