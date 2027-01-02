@@ -13,7 +13,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import texts
-from wording import PR_READ, clip, say, pr_name
+from wording import PR_READ, clip, link_scheme, say, pr_name
 
 DEFAULT_USER = "user"           # 拍板的人；他写的答复和留言才需要 agent 取。名字可配，见 Store
 INTRO_MAX = 100
@@ -44,6 +44,7 @@ CARD_ORDER = {"running": 0, "stalled": 0, "waiting": 1, "planned": 2, "paused": 
 # 短进度开头几个字就说清了在等还是做完了；别的宿主可能写英文
 # shortcut: 只认开头，“改好，等检查”认不出；认漏得多了再改成让写的人选
 WAIT_STAGE = re.compile(r"^(在?等(?![级价同])|待(?!办)|(wait(ing)?|awaiting|blocked|pending)(?![a-z]))", re.I)
+PERSON = re.compile(r"owner|对方|等人", re.I)      # 短进度里“在等一个人”的说法；拍板人另由 _his_turn 认
 BARE_WAIT = re.compile(r"^(在?等待?|待|wait(ing)?|awaiting|blocked|pending)中?[。.…]*$", re.I)
 DONE_STAGE = re.compile(r"^(已(合入|结票|收口|完成(?!一半|度|部分)|做完|上线)|(done|merged|completed|finished|shipped|released)(?![a-z]))",
                         re.I)
@@ -268,8 +269,12 @@ def norm_dir(path: str) -> str:
 
 
 class Store:
-    def __init__(self, path, now=time.time, user=None, lang=None):
-        """user 是拍板人写答复和留言用的名字；不给就从库里认，认不出用 "user"。"""
+    def __init__(self, path, now=time.time, user=None, lang=None, link_schemes=()):
+        """user 是拍板人写答复和留言用的名字；不给就从库里认，认不出用 "user"。
+
+        link_schemes：会话链接除 http、https 外另放行的协议，默认一个没有。
+        """
+        self.link_schemes = tuple(link_scheme(s) for s in link_schemes)
         self.path, self.now = Path(path), now
         self.path.parent.mkdir(parents=True, exist_ok=True)
         db = sqlite3.connect(self.path, timeout=20, isolation_level=None)
@@ -1363,6 +1368,7 @@ class Store:
         if age > SESSION_TTL:
             value.update(state="unreadable", question="", detail="", children=0, error=self.t("core.stale"),
                          updated_at=None)
+        value["link"] = self._linkable(value["link"])
         value["waiting"] = is_waiting(value["state"], value["question"])
         # live：值得在“未归类”里露出来。在跑、在等、读不到但上次还活着的算；
         # 自动发现的过期即撤（不再上报就是结束或太旧了），登记过的过期一天后撤。
@@ -1378,6 +1384,14 @@ class Store:
                      and (row["updated_at"] or 0) <= row["answered_at"])
             value["reply"] = self.t("core.replyLost" if stuck else "core.replyWaiting")
         return value
+
+    def _linkable(self, link: str) -> str:
+        """页面上能点的会话链接：http、https 和配置放行的协议；别的一律不给出去。"""
+        try:
+            scheme = urlsplit(link).scheme
+        except ValueError:
+            return ""
+        return link if scheme in ("http", "https", *self.link_schemes) else ""
 
     def _pr(self, db, url):
         row = db.execute("SELECT * FROM prs WHERE url=?", (url,)).fetchone()
@@ -1497,6 +1511,8 @@ class Store:
                 for item in card["mismatches"]:
                     if item["kind"] == "ended" and card["display_state"] == "stalled":
                         item["text"] = self.t("mm.stalled", text=item["text"])
+                    if item["kind"] == "ended" and self._awaits_someone(card):
+                        item["calm"] = True      # 会话停了本来就该停：页面不标红，给负责人的提醒照旧
         for space_id, space in spaces.items():
             space["loose"] = [d for d in decisions if d["space_id"] == space_id and not d["task"]]
             space["loose_messages"] = [m for m in messages if m["space_id"] == space_id and not m["task"]]
@@ -1547,6 +1563,8 @@ class Store:
             space["session_mismatches"] += space.pop("owner_asks")
             space["session_mismatches"] += [{**m, "tasks": []} for e in space["unassigned"] for m in e["mismatches"]]
             space["owner"] = self._owner(db, space_id)
+            # 聊天不因为会话这一轮停了就没了：按认领的会话给链接，不看它在不在岗
+            space["owner_link"] = facts.get(self._claimer(db, space_id), {}).get("link", "")
             space["waiters"] = [row["by"] for row in waiting]
             space["agent_waiting"] = bool(waiting)
             space["changed_at"] = db.execute("SELECT MAX(at) FROM changes WHERE space_id=? AND kind<>'confirm'",
@@ -1579,6 +1597,11 @@ class Store:
             host = urlsplit(url).netloc + "/" if len({urlsplit(u).netloc for u in links[label]}) > 1 else ""
             return host + "/".join(urlsplit(url).path.strip("/").split("/")[:-2]) + label
         return {key: full(label, url) for key, (label, url) in found.items()}
+
+    def _awaits_someone(self, card) -> bool:
+        """有没答的待定事项，或写明了在等人（拍板人、仓库主人、对方）。"""
+        return bool(card["pending"] or self._his_turn(card)
+                    or (WAIT_STAGE.match(card["stage"]) and PERSON.search(card["stage"])))
 
     def _his_turn(self, card) -> bool:
         return bool(self.his_turn.search(" ".join((card["stage"], card["waiting_on"], card["next"])))
@@ -1909,7 +1932,7 @@ class Store:
                 })
             out.sort(key=lambda s: (not s["pending"], not s["mismatches"], -(s["changed_at"] or 0)))
             return {"lang": self.lang, "spaces": out, "unassigned": homeless, "digest": self._digest_status(db),
-                    "scan": self._scan_status(db), "user": self.user,
+                    "scan": self._scan_status(db), "user": self.user, "link_schemes": list(self.link_schemes),
                     "cursor": self._cursor(db), "now": self.now()}
 
     def space(self, name):

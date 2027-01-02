@@ -247,6 +247,10 @@ a.chip:hover{background:var(--teal-soft)}
 .fact .qq{margin-top:3px;color:var(--ink);font-weight:600}
 .fact .mm{margin-top:4px;font-weight:650;color:var(--danger)}
 .fact .mm.soft{color:var(--warn-ink)}
+.fact .mm.calm{color:var(--muted);font-weight:400}
+.chat{flex:none;display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:var(--r2);color:var(--teal);font-size:12.5px;font-weight:650;text-decoration:none;white-space:nowrap;box-shadow:inset 0 0 0 1px var(--teal-line)}
+.chat:hover{background:var(--teal-soft)}
+@media(pointer:coarse){.chat{min-height:44px;padding:0 14px}}
 /* 会话和 PR 行：左边状态点和名字，右边读取时间 */
 .lr{display:flex;flex-wrap:wrap;align-items:flex-start;gap:2px 8px}
 .lr .l{flex:1 1 0;min-width:min(60%,12em)}

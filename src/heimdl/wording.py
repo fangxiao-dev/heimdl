@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 TASK_STATE = ("active", "planned", "paused", "done")
 SESSION = ("running", "waiting", "done", "failed", "unreadable")
@@ -14,6 +15,17 @@ CI = {word: key for key, words in (       # 老记录里可能是上游的原词
     ("ciWord.none", "none")) for word in words.split()}
 LABEL = ("status", "next", "summary", "intro", "stage", "needed_for")
 CHAT_ONLY = "已在聊天里答复"      # 记录里存的原样标记，显示时按语言换掉
+
+
+NEVER_LINK = ("javascript", "file", "data", "vbscript")      # 配置里写了也不放行
+SCHEME = re.compile(r"[a-z][a-z0-9+.-]*")
+
+
+def link_scheme(name) -> str:
+    """配置里要额外放行的链接协议名；不合规就报错。"""
+    if not isinstance(name, str) or not SCHEME.fullmatch(name) or name in NEVER_LINK:
+        raise ValueError(f"链接协议写协议名（不带冒号），且不能是 {'、'.join(NEVER_LINK)}：{name!r}")
+    return name
 
 
 def clip(text: str, size: int = 100) -> str:

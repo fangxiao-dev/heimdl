@@ -136,10 +136,10 @@ Started only when the launcher configuration has `scan`. See [Looking again](tas
 
 ## Launcher configuration
 
-`port`, `db` (relative to the configuration file; default `data/board.db` in the repository), `lang` (`en` by default, or `zh`; passed to the server and the adapters), `user`, `allow_origin`, `digest{model, endpoint}`, `scan{model, endpoint}` (present, even as `{}`, starts the scanner; no model is called until it is switched on in the settings panel) and `adapters`:
+`port`, `db` (relative to the configuration file; default `data/board.db` in the repository), `lang` (`en` by default, or `zh`; passed to the server and the adapters), `user`, `allow_origin`, `link_schemes` (link schemes to allow for [chat links](pages.md#open-the-chat) besides `http` and `https`; none by default), `digest{model, endpoint}`, `scan{model, endpoint}` (present, even as `{}`, starts the scanner; no model is called until it is switched on in the settings panel) and `adapters`:
 
 | Adapter | Settings |
 |---|---|
 | `claude_code` | `sessions` (registered name → job id, or with `desktop` a `local_…` ID), `interval` (seconds, default 30, under 300), `discover` (hours, default 24, 0 to switch off), `jobs_dir`, `desktop` (`true` also reads [desktop sessions](facts-and-mismatches.md#claude-desktop-sessions-optional); off by default) |
 | `github` | `interval` (seconds, default 300); `ignore_authors` (accounts whose comments are not reported) |
-| `hermes` | `file`, `interval`. The file holds an object such as `{"name": "my-proxy", "question": "", "at": 1700000000}` (`at` in Unix seconds), written by a hook after each reply; an empty `question` means it asked nothing |
+| `hermes` | `file`, `interval`. The file holds an object such as `{"name": "my-proxy", "question": "", "at": 1700000000}` (`at` in Unix seconds), written by a hook after each reply; an empty `question` means it asked nothing. `chat` is a link that opens that proxy's chat, reported as the session's link |

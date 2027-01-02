@@ -58,8 +58,8 @@ class Server(ThreadingHTTPServer):
 
 
 def make_server(db_path, port: int = DEFAULT_PORT, allow_origin: str | None = None,
-                web_dir: Path = WEB_DIR, user: str | None = None, lang: str | None = None) -> Server:
-    store = Store(db_path, user=user, lang=lang)
+                web_dir: Path = WEB_DIR, user: str | None = None, lang: str | None = None, link_schemes=()) -> Server:
+    store = Store(db_path, user=user, lang=lang, link_schemes=link_schemes)
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -159,9 +159,11 @@ def main():
     parser.add_argument("--allow-origin", help="经反向代理从手机访问时放行的来源 https://host[:port]")
     parser.add_argument("--lang", choices=texts.LANGS, help="页面上的语言，默认 en")
     parser.add_argument("--user", help="拍板人写答复和留言用的名字；不给就从库里认，新库用 user")
+    parser.add_argument("--link-scheme", action="append", default=[], metavar="协议名",
+                        help="会话链接除 http、https 外另放行的协议，可重复写；默认不放行")
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
-    server = make_server(args.db, args.port, args.allow_origin, user=args.user, lang=args.lang)
+    server = make_server(args.db, args.port, args.allow_origin, user=args.user, lang=args.lang, link_schemes=args.link_scheme)
     print(f"任务板：http://127.0.0.1:{server.server_address[1]}", flush=True)
     print(f"拍板人：{server.store.user}（{server.store.user_source}）", flush=True)
     try:

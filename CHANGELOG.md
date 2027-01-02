@@ -14,6 +14,7 @@ Notable changes for people who use Heimdl. Nothing has been released yet.
 - `tb inbox --space` no longer marks anything as seen unless a session is named (`--me` or `TB_SESSION`).
 - A task can wait for pull requests to be merged (`waits_for_prs`), wherever they are. When they are, it shows as able to move.
 - The database gains two columns on first start. An earlier version still opens it; see [Going back](docs/hands-on/going-back-a-version.md).
+- An **Open chat** button on the space page and the task drawer when the proxy's session reports a link; extra link schemes are named in `link_schemes`.
 - A reply on a link written in `waiting_on` that the text never caught up with is listed for the agent running the space.
 - An optional model scan (`scan` in `run.json`, then switched on in the settings panel; off by default) leaves leads about blocked tasks that may be able to move, at most every two hours, with its own switch in the settings panel.
 - New comments on the pull requests and issues a task is waiting on are listed for the agent running the space; the GitHub adapter reads them, and `ignore_authors` leaves accounts out.

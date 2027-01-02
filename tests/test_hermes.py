@@ -39,6 +39,16 @@ class HermesTest(unittest.TestCase):
         self.assertEqual(hermes.main(["--url", self.url, "--file", str(self.file)]), 0)
         return [m["text"] for m in call(self.url, "/api/space", query={"name": "S"})["session_mismatches"]]
 
+    def test_the_configured_chat_link_is_reported_even_if_the_question_file_is_unreadable(self):
+        def link():
+            self.assertEqual(hermes.main(["--url", self.url, "--file", str(self.file), "--chat", "https://example.org/chat/7"]), 0)
+            return call(self.url, "/api/space", query={"name": "S"})["owner_link"]
+
+        self.write(time.time(), "")
+        self.assertEqual(link(), "https://example.org/chat/7")
+        self.file.write_text("{half", encoding="utf-8")
+        self.assertEqual(link(), "https://example.org/chat/7")
+
     def test_no_file_reports_nothing(self):
         self.assertIsNone(hermes.fact(self.url, self.file))
 

@@ -67,6 +67,7 @@ def main(argv=None) -> int:
     parser.add_argument("--url", default=DEFAULT_URL)
     parser.add_argument("--file", type=Path, required=True)
     parser.add_argument("--watch", type=float, default=0, metavar="秒")
+    parser.add_argument("--chat", default="", metavar="链接", help="打开这个 proxy 聊天的链接；协议要在配置里放行，页面才给按钮")
     parser.add_argument("--lang", choices=texts.LANGS, help="报到页面上的话用什么语言，默认 en")
     args = parser.parse_args(argv)
     texts.DEFAULT_LANG = args.lang or texts.DEFAULT_LANG
@@ -76,6 +77,7 @@ def main(argv=None) -> int:
         try:
             found = fact(args.url, args.file, covered)
             if found:
+                found["link"] = args.chat       # 问句文件读不到时也带着：链接来自配置，不靠那个文件
                 call(args.url, "/api/facts/sessions", {"by": "hermes", "sessions": [found]})
         except BoardError as exc:
             print(f"上报失败：{exc}", file=sys.stderr, flush=True)
