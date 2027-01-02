@@ -70,9 +70,17 @@ class HermesTest(unittest.TestCase):
         return call(self.url, "/api/ask", {"by": "a", "space": "S", "task": task, "question": "收不收",
                                           "session": "my-proxy"})["id"]
 
-    def answer(self, ident):
+    def answer(self, ident) -> float:
+        """答复记在 2 秒前，返回那个时间；问句写在它之前还是之后，由各测试用 at 说清。
+
+        不靠先后两次取时钟：Windows 上旧 Python 的时钟约 16 毫秒一格，挨着的两步可能记成同一时刻。
+        """
+        answered = time.time() - 2
+        self.httpd.store.now = lambda: answered
         call(self.url, "/api/answer", {"by": "user", "id": ident, "choice": "收"})
         call(self.url, "/api/done", {"by": "a", "id": ident, "result": "收了"})
+        self.httpd.store.now = time.time
+        return answered
 
     def test_once_covered_stays_covered_after_he_answers(self):
         covered = set()
@@ -85,15 +93,13 @@ class HermesTest(unittest.TestCase):
     def test_newly_written_question_is_judged_again(self):
         covered = set()
         ident = self.ask("k")
-        self.write(time.time())
+        self.write(time.time() - 3)
         self.assertFalse(self.red(covered))
-        self.answer(ident)
-        self.write(time.time())
+        self.write(self.answer(ident) + 1)      # 他答完之后又写了一句
         self.assertTrue(self.red(covered))
 
     def test_answered_before_the_question_was_written_stays_red(self):
-        self.answer(self.ask("k"))
-        self.write(time.time())
+        self.write(self.answer(self.ask("k")) + 1)
         self.assertTrue(self.red(set()))
 
     def test_answered_but_not_processed_when_the_reply_ends(self):
@@ -103,11 +109,13 @@ class HermesTest(unittest.TestCase):
         self.assertFalse(self.red(set()))
 
     def test_first_read_after_he_answered_and_it_was_closed(self):
-        ident = self.ask("k")
-        self.write(at := time.time())
-        self.answer(ident)
-        self.write(at)
+        self.write(self.answer(self.ask("k")) - 1)      # 问句写在他答复之前
         self.assertFalse(self.red(set()))
+
+    def test_the_same_instant_cannot_be_ordered_so_it_stays_red(self):
+        # 分不出先后时按没答过算：多提醒一次看得见；算成答过的话，这句问话就再也不出现了
+        self.write(self.answer(self.ask("k")))
+        self.assertTrue(self.red(set()))
 
 
 if __name__ == "__main__":
