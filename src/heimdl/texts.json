@@ -187,6 +187,7 @@
   "ui.closedUnmerged": "（关了没合）",
   "ui.colHeld": "搁置",
   "ui.colOutside": "卡在外部",
+  "ui.colLone": "没有先后关系",
   "ui.colReady": "能推进",
   "ui.collapse": "收起",
   "ui.colon": "：",
@@ -214,7 +215,7 @@
   "ui.heldBy": "上游搁置：{what}",
   "ui.http": "服务返回 {status}",
   "ui.list": "、",
-  "ui.lone": "没有依赖 {n} 件：",
+  "ui.lone": "未开工或已搁置 {n} 件：",
   "ui.longest": "最长 {n} 步",
   "ui.loop": "互相等",
   "ui.mergeList": "等合入：",
@@ -512,6 +513,7 @@
   "ui.closedUnmerged": " (closed without merging)",
   "ui.colHeld": "On hold",
   "ui.colOutside": "Blocked externally",
+  "ui.colLone": "Not linked",
   "ui.colReady": "Ready",
   "ui.collapse": "Hide",
   "ui.colon": ": ",
@@ -539,7 +541,7 @@
   "ui.heldBy": "On hold upstream: {what}",
   "ui.http": "Server returned {status}",
   "ui.list": ", ",
-  "ui.lone": "No dependencies ({n}): ",
+  "ui.lone": "Planned or paused ({n}): ",
   "ui.longest": {
    "one": "Longest chain: {n} step",
    "other": "Longest chain: {n} steps"

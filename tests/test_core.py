@@ -2,6 +2,7 @@
 import json
 import os
 import queue
+import shutil
 import socket
 import sqlite3
 import subprocess
@@ -3627,6 +3628,20 @@ class UserName(Base):
         self.assertEqual(done.returncode, 0, done.stderr.decode("utf-8", "replace"))
         got = json.loads(done.stdout.decode("utf-8"))
         self.assertEqual([(m["text"], m["status"]) for m in got["messages"]], [("话", "saved")])      # 只看，不记已看到
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class LoneCards(unittest.TestCase):
+    def test_active_tasks_without_links_are_not_folded(self):
+        script = (APP / "web" / "app.js").read_text(encoding="utf-8")
+        split = next(line for line in script.splitlines() if line.startswith("const splitLone"))
+        run = split + """
+const t = (key, state, full) => ({ key, state, full });
+const got = splitLone([t('run', 'active'), t('next', 'planned'), t('held', 'paused'), t('ask', 'planned', true)], (x) => !!x.full);
+console.log(JSON.stringify(got.map((l) => l.map((x) => x.key))));"""
+        done = subprocess.run([shutil.which("node"), "-"], input=run, capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(json.loads(done.stdout), [["ask", "run"], ["next", "held"]])
 
 
 if __name__ == "__main__":
