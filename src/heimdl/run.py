@@ -67,6 +67,15 @@ def load(config_path: Path) -> dict[str, list[str]]:
         else:
             raise ValueError(f"不认识的适配器：{name}")
         commands[name] = argv
+    scan = config.get("scan")
+    if scan is not None and scan is not False:      # 写了就开（也得有密钥）；设置面板里能关
+        if not isinstance(scan, dict):
+            raise ValueError('scan 要写成对象，用默认模型写 "scan": {}')
+        argv = [sys.executable, str(ROOT / "adapters" / "scan.py"), "--url", f"http://127.0.0.1:{port}", "--watch", "60"]
+        for key in ("model", "endpoint"):
+            if scan.get(key):
+                argv += [f"--{key}", str(scan[key])]
+        commands["scan"] = argv + (["--lang", lang] if lang else [])
     return commands
 
 

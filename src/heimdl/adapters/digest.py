@@ -96,29 +96,25 @@ def system_prompt() -> str:
     return prompt
 
 
-def ask_model(key: str, messages: list, name: str, model: str = MODEL, endpoint: str = ENDPOINT,
-              pending: str = "") -> dict:
-    """{summary, hint, kind, usage: {in, out}}；失败抛 DigestError。"""
+def post_model(key: str, body: dict, endpoint: str, timeout: float = 60) -> dict:
+    """发一次请求，给回解析好的响应；失败抛 DigestError（文字里不带请求内容和密钥）。"""
     if not endpoint.startswith("https://") and urlsplit(endpoint).hostname not in ("127.0.0.1", "localhost"):
         raise DigestError(t("adapter.httpsOnly"))
-    payload = {"title": name, "scope": f"最近最多{KEEP}条消息", "events": [
-        {"kind": m["role"], "text": clip(m["text"]), "time": m["time"]} for m in messages[-KEEP:]]}
-    if pending:
-        payload["pending"] = pending
-    # 开着思考但用最低档；上限要同时容下思考和答案
-    body = {"model": model, "max_tokens": 1500, "thinking": {"type": "enabled"}, "reasoning_effort": "low",
-            "system": system_prompt(), "messages": [{"role": "user", "content": json.dumps(payload, ensure_ascii=False)}]}
     try:
         request = urllib.request.Request(
             endpoint, data=json.dumps(body).encode("utf-8"), method="POST",
             headers={"Content-Type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01"})
-        with OPENER.open(request, timeout=60) as response:
-            data = json.loads(response.read(1024 * 1024))
+        with OPENER.open(request, timeout=timeout) as response:
+            return json.loads(response.read(1024 * 1024))
     except urllib.error.HTTPError as exc:
         exc.close()
         raise DigestError(t("adapter.modelStatus", code=exc.code)) from None
     except Exception as exc:    # 异常文字里可能带着请求头，只报类型
         raise DigestError(t("adapter.modelFailed", why=type(exc).__name__)) from None
+
+
+def answer(data) -> tuple[dict, dict]:
+    """响应里的那个 JSON 对象和用量；取不出来抛 DigestError（带着用量）。"""
     usage = {}
     try:
         used = data.get("usage") or {}
@@ -129,7 +125,23 @@ def ask_model(key: str, messages: list, name: str, model: str = MODEL, endpoint:
         start, end = text.find("{"), text.rfind("}")
         if start < 0 or end <= start:
             raise DigestError(t("adapter.modelFull" if data.get("stop_reason") == "max_tokens" else "adapter.modelNoJson"), usage)
-        result = json.loads(text[start:end + 1])
+        return json.loads(text[start:end + 1]), usage
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise DigestError(t("adapter.modelBad"), usage) from None
+
+
+def ask_model(key: str, messages: list, name: str, model: str = MODEL, endpoint: str = ENDPOINT,
+              pending: str = "") -> dict:
+    """{summary, hint, kind, usage: {in, out}}；失败抛 DigestError。"""
+    payload = {"title": name, "scope": f"最近最多{KEEP}条消息", "events": [
+        {"kind": m["role"], "text": clip(m["text"]), "time": m["time"]} for m in messages[-KEEP:]]}
+    if pending:
+        payload["pending"] = pending
+    # 开着思考但用最低档；上限要同时容下思考和答案
+    body = {"model": model, "max_tokens": 1500, "thinking": {"type": "enabled"}, "reasoning_effort": "low",
+            "system": system_prompt(), "messages": [{"role": "user", "content": json.dumps(payload, ensure_ascii=False)}]}
+    result, usage = answer(post_model(key, body, endpoint))
+    try:
         summary = " ".join(str(result["summary"]).split())[:400]
         hint, kind = result.get("attention"), result.get("kind")
         hint = " ".join(hint.split())[:120 if texts.DEFAULT_LANG == "en" else 60] if isinstance(hint, str) else ""

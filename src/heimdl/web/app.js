@@ -541,24 +541,30 @@ function setSettings(on) {
   $('#setp').classList.toggle('hidden', !on); if (on) renderSettings(true);
 }
 function saveDigest(body) {
-  return submit('settings', () => api('/api/settings', body), (r) => { if (r && r.digest && S.spaces) S.spaces.digest = r.digest; });
+  return submit('settings', () => api('/api/settings', body), (r) => { if (r && r.digest && S.spaces) Object.assign(S.spaces, { digest: r.digest, scan: r.scan }); });
 }
 function renderSettings(force) {
   const dg = S.spaces && S.spaces.digest, box = $('#setp');
   $('#gear').classList.toggle('hidden', !dg || !!route().space);
   if (!mem.settingsOpen || !dg) return;
-  if (!dg.available) delete mem.err.settings;       // 没有密钥时旧报错不再说明任何事
-  const sig = JSON.stringify([dg, !!mem.busy.settings, mem.err.settings && mem.err.settings.msg]);
+  const sc = S.spaces.scan;      // 配置里没写扫描就是 null：没有这个开关
+  if (!dg.available && !(sc && sc.available)) delete mem.err.settings;       // 没有密钥时旧报错不再说明任何事
+  const sig = JSON.stringify([dg, sc, !!mem.busy.settings, mem.err.settings && mem.err.settings.msg]);
   if (!force && !mem.forceSet && box.dataset.sig === sig) return; mem.forceSet = false; box.dataset.sig = sig;
   const busy = !!mem.busy.settings, off = !dg.available || busy;
   const ae = document.activeElement, keep = ae && box.contains(ae) && ae.dataset.k;
   box.replaceChildren(...[
     h('label', { class: 'sw' }, h('input', { type: 'checkbox', 'data-k': 'on', checked: dg.enabled && dg.available, disabled: off, onchange: (e) => saveDigest({ digest_enabled: e.target.checked, digest_interval: dg.interval }) }), h('span', null, tx('ui.readSessions'))),
-    !dg.available && h('p', { class: 'hint' }, tx('ui.noKey')),
+    !dg.available && h('p', { class: 'hint' }, tx(sc && sc.available ? 'ui.noDigest' : 'ui.noKey')),
     h('p', { class: 'hint' }, tx('ui.digestHint')),
     h('div', { class: 'seg' }, INTERVALS.map((m) => h('button', { type: 'button', 'data-k': 'i' + m, 'aria-pressed': String(dg.interval === m * 60), disabled: off, onclick: () => { if (dg.interval !== m * 60) saveDigest({ digest_enabled: !!dg.enabled, digest_interval: m * 60 }); } }, tx('ui.minutes', { n: m })))),
     h('p', { class: 'usage' }, tx('ui.usage', { n: dg.calls_today, input: dg.in_tokens_today, output: dg.out_tokens_today })),
     dg.error && h('p', { class: 'hint warnt' }, dg.error),
+    sc && h('label', { class: 'sw next' }, h('input', { type: 'checkbox', 'data-k': 'scan', checked: sc.enabled, disabled: busy, onchange: (e) => saveDigest({ scan_enabled: e.target.checked }) }), h('span', null, tx('ui.scanLabel'))),
+    sc && !sc.available && h('p', { class: 'hint' }, tx('ui.noKey')),
+    sc && h('p', { class: 'hint' }, tx('ui.scanHint')),
+    sc && h('p', { class: 'usage' }, tx('ui.usage', { n: sc.calls_today, input: sc.in_tokens_today, output: sc.out_tokens_today })),
+    sc && sc.error && h('p', { class: 'hint warnt' }, sc.error),
     mem.err.settings && h('div', { class: 'err', role: 'alert' }, tx('ui.failed', { msg: mem.err.settings.msg }))].filter(Boolean));
   // 保存失败：开关和间隔以服务端当前的值为准，不停在刚点的状态
   if (keep) { const el = box.querySelector('[data-k="' + keep + '"]'); if (el && !el.disabled) el.focus({ preventScroll: true }); }
