@@ -66,6 +66,7 @@ ANSWERED_AFTER = 3600           # waiting_on 里的链接有人回了话，过�
 REPLY_BATCH = 20                # 一次最多给几条回复，其余下次给：机器人多的 PR 会有上百条
 OVERDUE_AFTER = 6 * 3600        # 卡着这么久（或上次确认过去这么久）就列出来重看，也是超时清单的投递间隔
 PAUSED_EVERY = 24 * 3600        # 搁置的每天过一遍
+SUMMARY_BEHIND = 2 * 3600       # 现状那句比任务改动早这么多，写任务的返回里提醒一句
 SPACE_FIELDS = ("intro", "summary", "project_dir", "links")
 # “有更新”(seq) 只认他会关心的变化；他自己的操作、机器事实、心跳、摘要都不算。参数是拍板人的名字。
 NOTABLE = ("by<>? AND ((kind='task' AND field IN ('created','status','next','waiting_on','waits_for','waits_for_prs','state','stage'))"
@@ -129,6 +130,7 @@ CREATE TABLE IF NOT EXISTS digest_usage (day TEXT PRIMARY KEY, calls INTEGER NOT
   out_tokens INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS hint_seen (session TEXT NOT NULL, mark TEXT NOT NULL, taker TEXT NOT NULL,
   PRIMARY KEY (session, mark, taker));
+CREATE TABLE IF NOT EXISTS summary_times (space_id INTEGER PRIMARY KEY, at REAL NOT NULL);     -- 现状那句最后写或确认的时间
 CREATE TABLE IF NOT EXISTS changes (seq INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, by TEXT NOT NULL,
   space_id INTEGER, task TEXT NOT NULL, kind TEXT NOT NULL, ref TEXT NOT NULL, field TEXT NOT NULL,
   old TEXT NOT NULL, new TEXT NOT NULL);
@@ -390,15 +392,23 @@ class Store:
                     self._log(db, by, space_id, "", "space", space, field, row[field], value)
             if given:
                 db.execute("UPDATE spaces SET updated_at=?,updated_by=? WHERE id=?", (now, by, space_id))
+            if summary is not None:      # 文字一样也算确认过；不进变化记录，所以不亮“有更新”
+                db.execute("INSERT OR REPLACE INTO summary_times VALUES(?,?)", (space_id, now))
             written = [self._write_task(db, by, space_id, item) for item in tasks or []]
             self._check_waits(db, space_id, [key for key, item in zip(written, tasks or [])
                                              if "waits_for" in item or "add_waits_for" in item])
             noted = [self._add_message(db, by, space_id, m.get("task"), m.get("text")) for m in messages or []]
             stored = db.execute("SELECT * FROM spaces WHERE id=?", (space_id,)).fetchone()
-            return {"space": self._space_fields(stored),
-                    "tasks": [self._task_fields(self._task(db, space_id, key)) for key in written],
-                    "messages": [self._message(db, ident) for ident in noted],
-                    "wrote": self._wrote(db, mark)}
+            said = self._summary_at(db, stored)
+            result = {"space": {**self._space_fields(stored), "summary_at": said},
+                      "tasks": [self._task_fields(self._task(db, space_id, key)) for key in written],
+                      "messages": [self._message(db, ident) for ident in noted],
+                      "wrote": self._wrote(db, mark)}
+            if written and summary is None and said is not None:
+                changed = db.execute("SELECT MAX(at) FROM changes WHERE space_id=? AND kind='task'", (space_id,)).fetchone()[0]
+                if changed is not None and changed - said >= SUMMARY_BEHIND:
+                    result["reminder"] = self.t("core.summaryBehind", n=int((now - said) // 3600))
+            return result
 
     def _write_task(self, db, by, space_id, item):
         unknown = set(item) - {"key", "recheck", *TASK_TEXT, *TASK_LISTS, *LIST_OPS}
@@ -1415,6 +1425,15 @@ class Store:
             raise ValueError(f"id 形如 {prefix}1")
         return int(text[1:])
 
+    def _summary_at(self, db, row) -> float | None:
+        """现状那句最后一次写或确认的时间；没写现状为 None。记这张表之前的，从变化记录里找。"""
+        if not row["summary"]:
+            return None
+        found = db.execute("SELECT MAX(at) FROM (SELECT at FROM summary_times WHERE space_id=? UNION ALL"
+                           " SELECT at FROM changes WHERE space_id=? AND kind='space' AND field='summary')",
+                           (row["id"], row["id"])).fetchone()[0]
+        return row["updated_at"] if found is None else found
+
     def _space_fields(self, row):
         value = dict(row)
         value["links"] = json.loads(value["links"])
@@ -1582,7 +1601,8 @@ class Store:
     def _board(self, db):
         """一次算出所有卡片和“对不上”，各个读接口从这里切。"""
         now = self.now()
-        spaces = {row["id"]: {**self._space_fields(row), "cards": [], "loose": [], "unassigned": [], "owner_asks": []}
+        spaces = {row["id"]: {**self._space_fields(row), "summary_at": self._summary_at(db, row),
+                              "cards": [], "loose": [], "unassigned": [], "owner_asks": []}
                   for row in db.execute("SELECT * FROM spaces")}
         decisions = [self._decision(db, row["id"]) | {"space_id": row["space_id"]}
                      for row in db.execute("SELECT id,space_id FROM decisions WHERE done_at IS NULL ORDER BY id")]
@@ -2038,7 +2058,7 @@ class Store:
                                 key=lambda d: (d["session"] not in waiting, d["created_at"]))
                 facts = [f for c in space["cards"] if c["state"] != "done" for f in c["facts"]] + space["unassigned"]
                 out.append({
-                    **{k: space[k] for k in ("name", "intro", "summary", "project_dir", "links", "changed_at",
+                    **{k: space[k] for k in ("name", "intro", "summary", "summary_at", "project_dir", "links", "changed_at",
                                              "seq", "owner", "agent_waiting", "reach", "updated_at", "updated_by")},
                     "messages": sorted(space["done_messages"] + space["loose_messages"], key=lambda m: (m["at"], int(m["id"][1:]))),
                     "pending": ({"id": opened[0]["id"], "task": opened[0]["task"],

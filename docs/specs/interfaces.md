@@ -9,6 +9,7 @@ The web page, the MCP server and the command line all call the same local HTTP A
 - Every write names its writer.
 - A write returns what was actually stored. Without that response, an agent must not claim that something was recorded.
 - A write to tasks, decisions or claims also returns the mismatches in that space.
+- A write to tasks can carry a `reminder` that the space summary has fallen behind them.
 - Errors say what was wrong and how to correct it.
 
 ## MCP

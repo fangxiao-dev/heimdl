@@ -3702,6 +3702,73 @@ class HomeMessage(Base):
         self.assertEqual(self.home()["reach"], "gone")
 
 
+class SummaryTime(Base):
+    """现状那句的时间：写了或确认了才动，改别的不动；旧数据从变化记录里取。"""
+
+    def setUp(self):
+        super().setUp()
+        self.clock = Clock()
+        self.store = Store(self.db, self.clock)
+        self.store.update("p", "甲", intro="事", summary="在做", tasks=[{"key": "a", "title": "题"}])
+        self.first = self.clock.t
+
+    def home(self):
+        return self.store.spaces()["spaces"][0]
+
+    def test_saying_it_again_moves_the_time_and_nothing_else(self):
+        self.assertEqual(self.home()["summary_at"], self.first)
+        before, cursor = self.home(), self.store.changes()["cursor"]
+        self.clock.t += 600
+        self.store.update("p", "甲", summary="在做")
+        after = self.home()
+        self.assertEqual((after["summary_at"], self.store.space("甲")["summary_at"]), (self.clock.t, self.clock.t))
+        self.assertEqual((after["seq"], after["changed_at"], self.store.changes()["cursor"]), (before["seq"], before["changed_at"], cursor))
+
+    def test_other_writes_leave_it(self):
+        self.clock.t += 600
+        self.store.update("p", "甲", intro="换个简介", links=["https://example.com"], project_dir="x")
+        self.store.update("p", "甲", tasks=[{"key": "a", "status": "动了"}])
+        self.assertEqual(self.home()["summary_at"], self.first)
+
+    def test_no_summary_no_time(self):
+        self.store.update("p", "甲", summary="")
+        self.assertIsNone(self.home()["summary_at"])
+
+    def test_older_data_takes_the_time_from_the_change_record(self):
+        self.clock.t += 600
+        self.store.update("p", "甲", summary="换了一句")
+        changed = self.clock.t
+        self.clock.t += 600
+        self.store.update("p", "甲", intro="后来改了简介")
+        db = sqlite3.connect(self.db)
+        db.execute("DROP TABLE summary_times")
+        db.commit()
+        self.assertEqual(Store(self.db, self.clock).spaces()["spaces"][0]["summary_at"], changed)
+        db.execute("DELETE FROM changes WHERE field='summary'")
+        db.commit()
+        db.close()
+        self.assertEqual(Store(self.db, self.clock).spaces()["spaces"][0]["summary_at"], self.clock.t)      # 记录也没有：退到 updated_at
+
+    def test_writing_a_task_says_when_the_summary_has_fallen_behind(self):
+        write = lambda **more: self.store.update("p", "甲", tasks=[{"key": "a", "status": f"第 {self.clock.t} 版"}], **more)
+        self.clock.t += 2 * 3600 - 60
+        self.assertNotIn("reminder", write())
+        self.clock.t += 3600 + 120
+        self.assertIn("现状是 3 小时前写的", write()["reminder"])
+        self.assertEqual(self.home()["summary_at"], self.first)            # 只提醒，不代为刷新
+        self.assertNotIn("reminder", self.store.update("p", "甲", intro="只改简介"))
+        self.assertNotIn("reminder", write(summary="在做"))
+        self.clock.t += 3 * 3600
+        self.store.update("p", "甲", summary="")
+        self.assertNotIn("reminder", write())
+
+    def test_the_mcp_reply_keeps_the_reminder(self):
+        self.clock.t += 3 * 3600
+        result = self.store.update("p", "甲", tasks=[{"key": "a", "status": "动了"}])
+        out = mcp_server.short("http://127.0.0.1:1", "board_update", {**result, "mismatches": []}, set())
+        self.assertIn("小时前写的", out["reminder"])
+
+
 class Graph(Base):
     """依赖视图的分层：由核心算，页面只画。"""
     def setUp(self):
