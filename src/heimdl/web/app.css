@@ -426,6 +426,7 @@ button.gc:hover{color:var(--ink)}
 .dep-foot{margin-top:6px;margin-bottom:0}
 .dep-rest{display:flex;flex-direction:column;gap:10px;margin-top:14px}
 .dep-rest .dep-lone{margin-top:0}
+.dep-rest .dep-h{justify-content:flex-start;gap:8px}      /* 整行宽，件数紧跟标题 */
 .dep-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(268px,100%),1fr));gap:10px;align-items:start}
 @media(max-width:899px){.dep-cols{flex-direction:column;gap:18px;width:auto}.dep-col{width:100%}.dep svg:not(.i){display:none}}
 .waits .qsum .dot{margin-left:8px}

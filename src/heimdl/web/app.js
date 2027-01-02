@@ -915,6 +915,8 @@ function depShell() {
   root.addEventListener('keyup', (e) => { if (e.key === 'Tab' && nodeOf(e)) nodeOf(e).scrollIntoView({ block: 'nearest', inline: 'nearest' }); });
   return root;
 }
+/* 没有连线的卡分两堆：要他出面的、进行中的直接摊开；其余（未开工、搁置）收进折叠条 */
+const splitLone = (lone, urgent) => [[...lone.filter(urgent), ...lone.filter((t) => !urgent(t) && t.state === 'active')], lone.filter((t) => !urgent(t) && t.state !== 'active')];
 function renderDeps(space, sp) {
   const G = sp.graph, byKey = new Map(sp.tasks.map((t) => [t.key, t]));
   mount($('#grid2'), [{ key: 'dep', sig: 'dep:' + space, build: depShell }]);
@@ -935,16 +937,15 @@ function renderDeps(space, sp) {
     });
     mount(cols.querySelector(':scope > [data-key="c' + i + '"]'), items);
   });
-  /* 上下游都没有的单独收着；要他定、得他出面的摊在外面 */
-  const lone = G.lone.map((k) => byKey.get(k)), urgent = lone.filter((t) => rowState(t, sharedOf(sp, t.key)).full), calm = lone.filter((t) => !urgent.includes(t));
+  const [shown, calm] = splitLone(G.lone.map((k) => byKey.get(k)), (t) => rowState(t, sharedOf(sp, t.key)).full);
   const open = mem.loneOpen.has(space) || calm.some((t) => t.key === mem.sel);
   const grid = (key) => ({ key, sig: 'grid', build: () => h('div', { class: 'dep-grid' }) });
-  mount(rest, [urgent.length && grid('u'), calm.length && { key: 'f', sig: JSON.stringify([open, calm.map((t) => [t.title, isNew(tkey(space, t.key), t.seq)])]),
+  mount(rest, [shown.length && head('h-lone', tx('ui.colLone'), shown.length), shown.length && grid('u'), calm.length && { key: 'f', sig: JSON.stringify([open, calm.map((t) => [t.title, isNew(tkey(space, t.key), t.seq)])]),
     build: () => h('div', { class: 'queue dep-lone' }, h('button', { class: 'qsum', type: 'button', 'aria-expanded': String(open), 'data-focus': 'lone',
       onclick: () => { if (open) { mem.sel = null; mem.loneOpen.delete(space); } else mem.loneOpen.add(space); render(); } },
       h('b', null, tx('ui.lone', { n: calm.length })), calm.map((t, i) => h('span', null, t.title, i < calm.length - 1 && tx('ui.semi'))), h('span', { class: 'chev', 'aria-hidden': 'true' }))) },
     open && calm.length && grid('c')].filter(Boolean));
-  for (const [key, list] of [['u', urgent], ['c', calm]]) { const e = rest.querySelector(':scope > [data-key="' + key + '"]'); if (e) mount(e, list.map((t) => node(t.key))); }
+  for (const [key, list] of [['u', shown], ['c', calm]]) { const e = rest.querySelector(':scope > [data-key="' + key + '"]'); if (e) mount(e, list.map((t) => node(t.key))); }
   if (focused && !root.contains(document.activeElement)) {      // 原来那个按钮没了（写法换了、前置少了）：落在这张卡上
     const e = root.querySelector('[data-focus="' + CSS.escape(focused) + '"]') || (focusedAt && root.querySelector('[data-node="' + CSS.escape(focusedAt) + '"]'));
     if (e) e.focus({ preventScroll: true });
