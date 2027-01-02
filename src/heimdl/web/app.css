@@ -455,6 +455,15 @@ button.gc:hover{color:var(--ink)}
 .ns{margin:0;padding-left:24px;color:var(--ink2);font-size:12.5px;line-height:1.55;overflow-wrap:anywhere}
 .gsub{padding:9px 18px 1px;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
 .grp>.gsub+.tr{border-top:0}
+/* 首页卡上的留言 */
+.cardmsg{display:flex;flex-direction:column;gap:6px;min-width:0;cursor:auto}
+.cardmsg .say{margin:0;color:var(--ink2);font-size:13px;line-height:1.55;overflow-wrap:anywhere}
+.cardmsg .say b{margin-right:6px;color:var(--muted);font-weight:650}
+.cardmsg .note{margin:0}
+.cardmsg .fold{margin-right:auto;min-height:32px;padding:0 4px;color:var(--muted);font-size:12.5px}
+.cardmsg .msgbox .rowbtn{display:flex;align-items:center;justify-content:flex-end}
+.reach{margin:0;color:var(--warn-ink);font-size:12.5px;line-height:1.5;overflow-wrap:anywhere}
+.inpage>.reach{margin:0 2px 6px}
 .dep-rest .dec{border-left:0;border-radius:var(--r2)}      /* 和列表页一样 */
 .ntag.strong{color:var(--ink);font-weight:650}
 .ntag.need{padding:0 6px;border-radius:var(--r1);background:var(--warn-bg);color:var(--warn-ink);font-weight:650}
