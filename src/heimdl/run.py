@@ -58,7 +58,13 @@ def load(config_path: Path) -> dict[str, list[str]]:
                 argv += ["--jobs-dir", options["jobs_dir"]]
         elif name == "hermes":
             argv += ["--file", str(options["file"])]
-        elif name != "github":
+        elif name == "github":
+            ignore = options.get("ignore_authors") or []
+            if not isinstance(ignore, list) or any(not isinstance(x, str) for x in ignore):
+                raise ValueError("ignore_authors 要写账号名的列表")
+            for author in ignore:
+                argv += ["--ignore-author", author]
+        else:
             raise ValueError(f"不认识的适配器：{name}")
         commands[name] = argv
     return commands

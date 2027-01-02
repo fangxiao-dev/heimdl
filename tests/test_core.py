@@ -3060,6 +3060,146 @@ class ReviewLists(Base):
         self.assertEqual(self.store.space("甲")["tucked"], {"a": "github.com/u/app#7", "b": "example.org/u/app#7"})
 
 
+class Replies(Base):
+    """卡着的任务所等链接上的新评论：只报开始等之后的，一条只投递一次。"""
+    PR = "https://github.com/u/r/pull/1"
+    ISSUE = "https://github.com/u/r/issues/2"
+
+    def setUp(self):
+        super().setUp()
+        self.clock = Clock()
+        self.store = Store(self.db, self.clock)
+        self.store.update("p", "甲", intro="一摊事", tasks=[{"key": "a", "title": "等合入", "waits_for_prs": [self.PR]}])
+
+    def put(self, key, **fields):
+        self.store.update("p", "甲", tasks=[{"key": key, **fields}])
+
+    def said(self, id, at=None, words=None, who="someone", **more):
+        return {"id": id, "author": who, "at": self.clock.t if at is None else at, "text": words or f"话{id}",
+                "link": f"{self.PR}#{id}", **more}
+
+    def read(self, *comments, url=PR):
+        return self.store.report_replies("github", [{"url": url, "comments": list(comments)}])
+
+    def take(self):
+        return [e["outside_text"] for e in self.store.inbox("boss", session="boss", review=True).get("review", {}).get("replies", [])]
+
+    def shown(self):
+        return self.store.brief()["review"].get("replies", [])
+
+    def test_only_what_blocked_tasks_wait_on_or_name_is_read(self):
+        self.put("b", title="文字里写了", waiting_on=f"等对方回：{self.ISSUE}#issuecomment-9。另见 https://x.example/doc, #12")
+        self.put("c", title="同一个链接", waits_for_prs=[self.PR])
+        self.put("d", title="搁置的", state="paused", waits_for_prs=["https://github.com/u/r/pull/3"])
+        self.put("e", title="没在等", status="https://github.com/u/r/pull/4")
+        self.put("f", title="做完了", state="done", waiting_on="https://github.com/u/r/pull/5")
+        self.assertEqual(self.store.reply_links()["links"], sorted([self.PR, self.ISSUE, "https://x.example/doc"]))
+
+    def test_new_ones_once_each_and_only_since_the_wait_began(self):
+        start = self.clock.t
+        self.clock.t += 3600
+        self.read(self.said("old", at=start - 5), self.said("1", at=start + 5), self.said("2"))
+        self.assertEqual([(e["key"], e["outside_text"], e["author"], e["link"]) for e in self.shown()],
+                         [("a", "话1", "someone", self.PR + "#1"), ("a", "话2", "someone", self.PR + "#2")])
+        self.assertEqual(self.shown()[0]["at"], "1970-01-12T13:46Z")
+        self.assertEqual(self.take(), ["话1", "话2"])
+        self.assertEqual((self.take(), self.shown()), ([], []))
+        self.read(self.said("1", at=start + 5), *[self.said(str(n), at=self.clock.t + n) for n in range(3, 9)])
+        self.assertEqual(self.take(), [f"话{n}" for n in range(3, 9)])      # 两次读之间来了六条，一条不少
+        self.assertEqual(self.read()["added"], 0)
+
+    def test_a_flood_comes_in_batches_oldest_first(self):
+        self.read(*[self.said(str(n), at=self.clock.t + n) for n in range(45)])
+        shown = self.shown()
+        self.assertEqual((len(shown), shown[-1]["more"]), (20, 25))
+        got = [self.take() for _ in range(4)]
+        self.assertEqual([len(x) for x in got], [20, 20, 5, 0])
+        self.assertEqual(sum(got, []), [f"话{n}" for n in range(45)])
+
+    def test_rewording_the_wait_does_not_swallow_a_reply(self):
+        self.put("b", title="文字里等", waiting_on=f"等回话 {self.ISSUE}")
+        self.read(url=self.ISSUE)
+        self.clock.t += 60
+        posted = self.clock.t
+        self.clock.t += 60
+        self.put("b", waiting_on=f"还在等回话 {self.ISSUE}")
+        self.read(self.said("1", at=posted), url=self.ISSUE)
+        self.assertEqual(self.take(), ["话1"])
+
+    def test_waits_older_than_the_upgrade_start_at_the_first_read(self):
+        db = sqlite3.connect(self.db)
+        db.executescript("UPDATE tasks SET wait_since=0; DELETE FROM reply_watch;")
+        db.close()
+        posted = self.clock.t - 60
+        self.assertEqual(self.read(self.said("1", at=posted))["added"], 1)
+        self.assertEqual(self.take(), [])
+        self.clock.t += 60
+        self.read(self.said("1", at=posted), self.said("2"))
+        self.assertEqual(self.take(), ["话2"])
+
+    def test_the_start_is_taken_when_the_link_is_written(self):
+        self.put("b", title="先写链接", waiting_on=f"等回话 {self.ISSUE}：下周")
+        self.clock.t += 60
+        posted = self.clock.t
+        self.clock.t += 60
+        self.put("b", waiting_on=f"还在等 {self.ISSUE}", waits_for_prs=[self.PR + "9"])      # 第一次读之前就改过
+        self.read(self.said("1", at=posted), url=self.ISSUE)
+        self.assertEqual(self.take(), ["话1"])
+        self.put("b", waiting_on="")
+        self.clock.t += 60
+        between = self.clock.t
+        self.clock.t += 60
+        self.put("b", waiting_on=f"又要等 {self.ISSUE}")      # 拿掉又写回，中间没有读过
+        self.read(self.said("2", at=between), url=self.ISSUE)
+        self.assertEqual(self.take(), [])
+
+    def test_the_same_second_and_the_same_thread_written_two_ways(self):
+        self.clock.t += 0.5
+        self.put("a", waits_for_prs=[])
+        self.put("a", waits_for_prs=[self.PR], waiting_on=f"也看 {self.PR}/files")
+        comment = self.said("1", at=int(self.clock.t))
+        self.read(comment)
+        self.read(comment, url=self.PR + "/files")
+        self.assertEqual(self.take(), ["话1"])
+        self.assertEqual(self.take(), [])
+
+    def test_said_just_before_the_merge_but_read_after_it(self):
+        self.store.report_prs("github", [{"url": self.PR, "state": "merged"}])
+        self.read(self.said("1"))
+        self.assertEqual(self.take(), ["话1"])
+
+    def test_a_new_wait_starts_over_and_a_finished_card_drops_out(self):
+        self.read(self.said("1"))
+        self.assertEqual(self.take(), ["话1"])
+        self.clock.t += 60
+        between = self.clock.t
+        self.put("a", waits_for_prs=[])
+        self.clock.t += 60
+        self.put("a", waits_for_prs=[self.PR])
+        self.read(self.said("1"), self.said("2", at=between - 30))
+        self.assertEqual(self.take(), [])      # 中间没在等的那段不算
+        self.read(self.said("3"))
+        self.put("a", state="done")
+        self.assertEqual(self.shown(), [])
+
+    def test_a_reply_not_yet_taken_survives_the_merge(self):
+        self.read(self.said("1", bot=True))
+        self.store.report_prs("github", [{"url": self.PR, "state": "merged"}])
+        self.assertEqual(self.store.reply_links()["links"], [])      # 解开了就不再读
+        self.assertEqual((self.take(), self.take()), (["话1"], []))
+
+    def test_links_not_being_watched_are_ignored_and_long_ones_are_cut(self):
+        self.assertEqual(self.read(self.said("1"), url="https://github.com/u/r/pull/99")["added"], 0)
+        self.read(self.said("2", words="长\n" + "字" * 5000))
+        short = self.shown()[0]["outside_text"]
+        self.assertEqual(len(short), 201)
+        full = self.take()[0]
+        self.assertEqual((len(full), full[:2]), (4001, "长\n"))
+        for bad in ("x", [{"url": self.PR}], [{"url": self.PR, "comments": [{"id": "1"}]}]):
+            with self.subTest(bad), self.assertRaises(ValueError):
+                self.store.report_replies("github", bad)
+
+
 class Graph(Base):
     """依赖视图的分层：由核心算，页面只画。"""
     def setUp(self):

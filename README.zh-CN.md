@@ -117,7 +117,7 @@ python src/heimdl/tb.py brief
 python src/heimdl/run.py --config run.json
 ```
 
-- `github` 需要已登录的 [GitHub CLI](https://cli.github.com/)。
+- `github` 需要已登录的 [GitHub CLI](https://cli.github.com/)。它还会读卡着的任务所等链接上的新评论，只读不写。不想看的账号（比如你的 agent 自己用的号、话多的机器人）写进 `"ignore_authors": ["账号名"]`。
 - `claude_code` 读后台会话的状态。把登记名对到 job id，或把 `discover` 设为小时数，自动收进正在跑的会话。
 - `hermes` 上报 proxy 在聊天里问过的问题，读的是宿主上一个钩子写出的小文件。
 

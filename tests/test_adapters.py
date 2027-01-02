@@ -1,4 +1,5 @@
 """适配层测试：夹具目录和临时数据库，不碰真实数据。没有 adapters 目录时整组跳过。"""
+import itertools
 import json
 import os
 import queue
@@ -456,6 +457,104 @@ def free_port():
 
 
 @unittest.skipUnless(HAS_RUN, "没有 run.py")
+@unittest.skipUnless(github, "没有适配层")
+class Comments(unittest.TestCase):
+    PR = "https://github.com/u/r/pull/1"
+
+    def node(self, **more):
+        def one(id, body="话", who="a", kind="User", at="2027-01-01T00:00:00Z"):
+            return {"id": id, "body": body, "url": f"{self.PR}#{id}", "createdAt": at,
+                    "author": {"login": who, "__typename": kind}}
+        review = {**one("R", "整体意见", "bot-x", "Bot"), "submittedAt": "2027-01-01T01:00:00Z",
+                  "comments": {"nodes": [one("L", "这一行", "bot-x", "Bot")]}}
+        draft = {**one("D", "草稿"), "submittedAt": None, "comments": {"nodes": [one("DL", "草稿行评")]}}
+        return {"comments": {"nodes": [one("C", who="Me"), one("E", body="  "), {**one("G"), "author": None}]},
+                "reviews": {"nodes": [review, draft, {**one("A", body=""), "submittedAt": "2027-01-01T02:00:00Z",
+                                                      "comments": {"nodes": []}}]}, **more}
+
+    def gh(self, node, code=0, stderr=""):
+        body = json.dumps({"data": {"resource": node}})
+        return mock.patch.object(github.subprocess, "run",
+                                 return_value=mock.Mock(returncode=code, stdout=body, stderr=stderr))
+
+    def test_conversation_reviews_and_line_comments_with_authors(self):
+        with self.gh(self.node()) as run:
+            found = self.collect([self.PR, self.PR + "/files", "https://github.com/u/r", "https://x.example/doc",
+                                  "https://evil.example/u/r/pull/1"], ignore=["me"])
+        self.assertEqual(run.call_count, 1)      # 同一条 PR 一轮只读一次；不是 PR/issue 的、别的主机都不读
+        self.assertEqual([x["url"] for x in found], [self.PR, self.PR + "/files"])
+        got = {c["id"]: (c["author"], c["bot"]) for c in found[0]["comments"]}
+        self.assertEqual(got, {"G": ("ghost", False), "R": ("bot-x", True), "L": ("bot-x", True)})
+        at = {c["id"]: c["at"] for c in found[0]["comments"]}
+        self.assertEqual(at["L"], at["R"])      # 行评算到审查提交那刻
+        argv = run.call_args[0][0]
+        self.assertEqual(argv[1:5], ["api", "graphql", "--hostname", "github.com"])
+        self.assertEqual(argv[-1], f"u={self.PR}")
+        self.assertNotIn("mutation", argv[-3])
+        with self.gh(self.node()):
+            found = self.collect([self.PR], ignore=["BOT-X[bot]", "me"])
+        self.assertEqual([c["id"] for c in found[0]["comments"]], ["G"])
+
+    def collect(self, links, **more):
+        return [{"url": url, "comments": said} for url, said in github.collect(links, **more) if said is not None]
+
+    def test_other_hosts_only_when_gh_host_names_them(self):
+        link = "https://ghe.example/u/r/pull/1"
+        with self.gh(self.node()) as run:
+            self.assertEqual(self.collect([link]), [])
+            self.assertEqual(run.call_count, 0)
+            with mock.patch.dict(github.os.environ, {"GH_HOST": "ghe.example"}):
+                self.assertEqual(len(self.collect([link])), 1)
+
+    def test_odd_data_is_taken_as_text_and_long_text_is_cut(self):
+        node = {"comments": {"nodes": [{"id": 7, "body": "长" * 9000, "createdAt": "2027-01-01T00:00:00Z", "author": {"login": 5}},
+                                       {"id": "", "body": "没有编号", "createdAt": "2027-01-01T00:00:00Z"}]}}
+        with self.gh(node):
+            got = self.collect([self.PR], ignore=["x"])[0]["comments"]
+        self.assertEqual([(c["id"], c["author"], len(c["text"])) for c in got], [("7", "5", 4001)])
+
+    def test_a_flood_is_reported_in_pieces_and_a_slow_round_resumes(self):
+        sent, clock = [], mock.Mock()
+        clock.time.side_effect = itertools.chain([5, 5], itertools.repeat(1000)).__next__
+        links = ["https://github.com/u/r/pull/1", "https://github.com/u/r/pull/2"]
+        many = [{"id": str(n), "author": "a"} for n in range(45)]
+        tried = {}
+        with mock.patch.object(github, "read_comments", lambda url, host, gh: many), \
+                mock.patch.object(github, "call", lambda *a: sent.append(a[2]["links"][0])), mock.patch.object(github, "time", clock):
+            github.report_comments("u", links, "gh", [], tried)      # 第一条读完就超时
+            self.assertEqual([(x["url"][-1], len(x["comments"])) for x in sent], [("1", 20), ("1", 20), ("1", 5)])
+            sent.clear()
+            github.report_comments("u", links, "gh", [], tried)
+        self.assertEqual(sent[0]["url"][-1], "2")      # 下一轮先读没轮到的
+
+    def test_issue_and_a_failed_read(self):
+        with self.gh({"comments": {"nodes": []}}):
+            self.assertEqual(self.collect(["https://github.com/u/r/issues/2"]),
+                             [{"url": "https://github.com/u/r/issues/2", "comments": []}])
+        for broken in (self.gh(None), self.gh({}, code=1, stderr="HTTP 502")):
+            with broken, mock.patch("sys.stderr"):
+                self.assertEqual(self.collect([self.PR]), [])
+        with mock.patch("sys.stderr"):
+            self.assertEqual(self.collect([self.PR], gh="没有这个命令"), [])
+
+    def test_a_round_reads_comments_of_blocked_tasks_and_reports_them(self):
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        store = Store(Path(tmp.name) / "board.db")
+        store.update("p", "甲", intro="事", tasks=[{"key": "t", "title": "题", "waits_for_prs": [self.PR]}])
+        server = make_server(store.path, 0)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        later = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 60))
+        node = {"comments": {"nodes": [{"id": "C", "body": "可以了", "url": self.PR + "#C", "createdAt": later,
+                                        "author": {"login": "a", "__typename": "User"}}]}, "reviews": {"nodes": []}}
+        with mock.patch.object(github, "read", lambda url, gh: {"url": url, "state": "open"}), self.gh(node), \
+                mock.patch("sys.stdout"):
+            github.main(["--url", f"http://127.0.0.1:{server.server_address[1]}"])
+        self.assertEqual([e["outside_text"] for e in store.brief()["review"]["replies"]], ["可以了"])
+
+
 class Run(unittest.TestCase):
     """真的起 run.py：临时端口、临时数据库、夹具 jobs 目录。"""
 
@@ -577,6 +676,15 @@ class Run(unittest.TestCase):
         self.config.write_text(json.dumps(config), encoding="utf-8")
         argv = run.load(self.config)["claude_code"]
         self.assertEqual(argv[argv.index("--digest-model"):][:4], ["--digest-model", "m1", "--digest-endpoint", "https://x/y"])
+
+    def test_ignored_authors_come_from_the_configuration(self):
+        import run
+
+        self.config.write_text(json.dumps({"adapters": {"github": {"ignore_authors": ["me", "some-bot"]}}}), encoding="utf-8")
+        self.assertEqual(run.load(self.config)["github"][-4:], ["--ignore-author", "me", "--ignore-author", "some-bot"])
+        self.config.write_text(json.dumps({"adapters": {"github": {"ignore_authors": "me"}}}), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "ignore_authors"):
+            run.load(self.config)
 
     def test_busy_port_refuses_to_start(self):
         with socket.socket() as holder:
