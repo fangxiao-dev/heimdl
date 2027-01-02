@@ -26,13 +26,22 @@ The time of a desktop session is that of the last message in its record. Without
 | A running process, waiting | waiting |
 | A running process, idle, or with only a background command left | done |
 | A running process with another status | unreadable |
+| A running desktop process that does not say which session it is | counts as a registration that cannot be read |
 | No process, and the app lists the session | done. The app closes the processes of idle sessions |
+| No process found, but some running process is using one of its records | unreadable |
+| No process, and its last registration still said busy or waiting, so it was killed | unreadable, unless the app lists activity more than a day later |
 | No process, and the app does not list it or the entry cannot be read | unreadable |
 | No process, while the registration of some running process cannot be read | unreadable |
 
-A session is found in three ways. One mapped in `sessions` (registered name → its `local_…` ID, which survives restarts) is always reported. With `discover` on, a running session is reported under its own name by the same rules as a background job. A name the board is watching with no running session of that name is matched against the titles in the app's list.
+A session is found in three ways. One mapped in `sessions` (registered name → its `local_…` ID, which survives restarts) is always reported. With `discover` on, a running session is reported under its own name by the same rules as a background job. A name the board is watching with no running session of that name is matched against the titles in the app's list, unless a background job holds the name: it is running or waiting, or moved within the `discover` hours. A running session whose registered name differs from its title is reported under the title when the title is the watched name.
 
-Names are never shared out by turns. If several running desktop sessions have one name, none of them is reported under it: each is listed as `name@` and the start of its ID, and the plain name, if watched, is unreadable. Several unarchived sessions with one title and no process are unreadable too. Map the one you mean by its ID. Between a background job and a desktop session with one name, the one that moved last keeps it.
+Names are never shared out by turns. If several running desktop sessions have one name, none of them is reported under it: each is listed as `name@` and the start of its ID, and the plain name, if watched, is unreadable. Several sessions with one title and no process are unreadable too, archived or not, unless exactly one of them is unarchived. Map the one you mean by its ID. Between a background job and a running desktop session with one name, the one that moved last keeps it.
+
+Nothing that goes wrong in reading desktop sessions stops the adapter or the reading of background jobs; what cannot be read is unreadable.
+
+With the session digest on, recent messages of desktop sessions are sent to the model provider too.
+
+`adapters/desktop_sessions.py` is also loaded by path by another local tool, from wherever the board is installed. Updating the installed board changes that tool's behaviour too.
 
 ## Mismatches
 

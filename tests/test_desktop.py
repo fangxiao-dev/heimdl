@@ -162,6 +162,57 @@ class Desktop(unittest.TestCase):
         self.assertEqual({n: f["ref"] for n, f in facts.items()}, {"菜谱主控": A})
         self.assertEqual(self.states(bound=["菜谱主控"], desktop=False), {"菜谱主控": "done"})
 
+    def test_a_bad_field_never_takes_the_adapter_down(self):
+        self.job("1234abcd", "后台主控", "working")
+        self.register(updatedAt="2027-01-02T00:00:00Z")
+        self.assertEqual(self.states(bound=["后台主控"]), {"后台主控": "running", "菜谱主控": "running"})
+        self.register(pid=10 ** 30)                                  # 系统调用收不下的进程号
+        self.keep(title={"text": "菜谱主控"})                          # 标题成了对象
+        self.assertEqual(self.states(mapped={"ctl": A}, bound=["后台主控", "菜谱主控"])["后台主控"], "running")
+        with mock.patch.object(desktop_sessions, "registry", side_effect=RecursionError()), \
+                mock.patch.object(desktop_sessions, "listed", side_effect=RecursionError()), mock.patch("sys.stderr"):
+            self.assertEqual(self.states(mapped={"ctl": A}, bound=["后台主控"]), {"ctl": "unreadable", "后台主控": "running"})
+
+    def test_a_format_change_never_turns_a_running_session_into_a_stopped_one(self):
+        self.keep()
+        for change in ({"entrypoint": "desktop-app"}, {"hostSessionId": None, "hostSessionID": A}):
+            self.register(status="busy", **change)
+            fact = self.collect({"ctl": A})["ctl"]
+            self.assertEqual(fact["state"], "unreadable", change)
+        self.assertTrue(desktop_sessions.registry(Path(self.tmp.name))[1])      # 单独加载它的工具也看得出有读不出的
+
+    def test_killed_while_working_or_asking_is_not_finished(self):
+        gone = subprocess.Popen([sys.executable, "-c", ""])
+        gone.wait()
+        self.keep()
+        for status, state in (("waiting", "unreadable"), ("busy", "unreadable"), ("idle", "done"), ("shell", "done")):
+            self.register(pid=gone.pid, status=status)
+            self.assertEqual(self.states(mapped={"ctl": A}), {"ctl": state}, status)
+        self.register(pid=gone.pid, status="waiting", statusUpdatedAt=(self.now - 3 * 86400) * 1000)
+        self.assertEqual(self.states(mapped={"ctl": A}), {"ctl": "done"})      # 后来又用过：那是早先的残留
+
+    def test_a_name_held_by_a_background_job_is_not_given_to_a_stopped_session(self):
+        self.job("1234abcd", "菜谱主控", "blocked", ago=1800)
+        self.keep()
+        facts = self.collect(bound=["菜谱主控"])
+        self.assertEqual({n: (f["state"], f["ref"]) for n, f in facts.items()}, {"菜谱主控": ("waiting", "1234abcd")})
+        (self.jobs / "1234abcd" / "state.json").unlink()
+        (self.jobs / "1234abcd").rmdir()
+        self.job("5678abcd", "菜谱主控", "done", ago=3 * 86400)                 # 早就结束的旧任务不占名字
+        self.assertEqual(self.collect(bound=["菜谱主控"])["菜谱主控"]["ref"], A)
+
+    def test_archived_twins_are_not_guessed_between(self):
+        self.keep(A, isArchived=True)
+        self.keep(B, isArchived=True, lastActivityAt=1000)
+        self.assertEqual(self.states(bound=["菜谱主控"]), {"菜谱主控": "unreadable"})
+
+    def test_a_running_session_renamed_only_in_the_app_keeps_its_watched_title(self):
+        self.keep(B, lastActivityAt=1000)                 # 很久以前同名的那个
+        self.keep(A)
+        self.register(A, "菜谱主控的别名")
+        facts = self.collect(bound=["菜谱主控"])
+        self.assertEqual({n: (f["state"], f["ref"]) for n, f in facts.items()}, {"菜谱主控": ("running", A)})
+
     def test_the_board_stops_saying_never_reported(self):
         store = Store(Path(self.tmp.name) / "board.db")
         store.update("proxy", "菜谱", intro="菜谱应用这一版", tasks=[{"key": "p1", "title": "第一批", "sessions": ["菜谱主控"]}])

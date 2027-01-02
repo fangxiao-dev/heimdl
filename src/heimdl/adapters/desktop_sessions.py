@@ -32,7 +32,7 @@ def app_dirs() -> list[Path]:
 
 def alive(pid: int, started=None) -> bool:
     """这个进程还在不在。Windows 上另核对创建时间（登记里的 procStart），挡住进程号被别人接着用。"""
-    if pid <= 0:
+    if not 0 < pid <= 0xFFFFFFFF:      # 更大的数传给系统调用会直接抛异常
         return False
     if os.name != "nt":
         try:
@@ -74,18 +74,41 @@ def registry(home) -> tuple[dict, bool]:
     for path in (Path(home) / "sessions").glob("*.json"):
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-            ident = data.get("hostSessionId")
-            if not (str(data.get("entrypoint")).startswith("claude-desktop") and ident and ID.fullmatch(ident)
+            if not (str(data.get("entrypoint")).startswith("claude-desktop")
                     and alive(int(data["pid"]), data.get("procStart"))):
+                continue
+            ident = data.get("hostSessionId")
+            if not (isinstance(ident, str) and ID.fullmatch(ident)):
+                broken = True       # 在跑的桌面进程认不出是哪个会话：多半是格式变了，不能当别的都停着
                 continue
             if ident not in live or (data.get("updatedAt") or 0) > (live[ident].get("updatedAt") or 0):
                 live[ident] = data
         except FileNotFoundError:
             continue
-        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        except Exception:       # 什么坏内容都只算读不出，不抛给加载它的一方
             # 文件名就是进程号：进程早没了的残留坏文件不算
             broken = broken or not path.stem.isdigit() or alive(int(path.stem))
     return live, broken
+
+
+def traces(home) -> tuple[set, dict]:
+    """(活着的进程在用的记录编号, local_… → 停在半路进程就没了的那份登记的时间)。
+
+    前者不看 entrypoint 和 hostSessionId：格式变了、认不出是哪个会话时，靠记录编号仍知道它没停。
+    """
+    used, died = set(), {}
+    for path in (Path(home) / "sessions").glob("*.json"):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if alive(int(data["pid"]), data.get("procStart")):
+                used.add(str(data.get("sessionId") or ""))
+            elif data.get("status") in ("busy", "waiting") and isinstance(data.get("hostSessionId"), str):
+                at = data.get("statusUpdatedAt") or data.get("updatedAt")
+                at = at / 1000 if isinstance(at, (int, float)) else float("inf")      # 时间认不出：照样算
+                died[data["hostSessionId"]] = max(died.get(data["hostSessionId"], 0), at)
+        except Exception:
+            continue
+    return used - {""}, died
 
 
 def listed(apps, ident: str | None = None, cache: dict | None = None) -> dict:
