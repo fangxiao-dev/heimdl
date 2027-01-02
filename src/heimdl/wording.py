@@ -12,7 +12,7 @@ CI = {word: key for key, words in (       # 老记录里可能是上游的原词
     ("ciWord.pending", "pending running in_progress queued expected waiting requested"),
     ("ciWord.incomplete", "incomplete cancelled canceled stale skipped"),
     ("ciWord.none", "none")) for word in words.split()}
-LABEL = ("status", "next", "summary", "intro", "stage")
+LABEL = ("status", "next", "summary", "intro", "stage", "needed_for")
 CHAT_ONLY = "已在聊天里答复"      # 记录里存的原样标记，显示时按语言换掉
 
 
@@ -81,6 +81,9 @@ def say(db, row, owner: str, t) -> str:
                 found = db.execute("SELECT title FROM tasks WHERE space_id=? AND key=?", (row["space_id"], key)).fetchone()
                 titles.append(t("change.quoted", title=found[0]) if found else t("change.lostTask"))
             return t("change.waitsFor", titles=t("change.list").join(titles)) if titles else t("change.noWaitsFor")
+        if field == "waits_for_prs":
+            urls = listed(new)
+            return t("change.waitsForPrs", names=t("change.list").join(map(pr_name, urls))) if urls else t("change.noWaitsForPrs")
         if field == "related":
             titles = []
             for key in listed(new):

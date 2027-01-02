@@ -100,7 +100,9 @@ class EnglishBoard(unittest.TestCase):
             {"key": "text", "title": "Text", "waiting_on": "#1 and the owner", "sessions": ["s-done", "s-fail"]},
             {"key": "gone", "title": "Gone", "sessions": ["s-never"], "prs": [url(2), url(3)], "related": ["pay"]},
             {"key": "old", "title": "Old", "state": "paused"}, {"key": "later", "title": "Later", "state": "planned"},
-            {"key": "shut", "title": "Shut", "state": "done"}, {"key": "lost", "title": "Lost", "waiting_on": "upstream checks"}])
+            {"key": "shut", "title": "Shut", "state": "done"}, {"key": "lost", "title": "Lost", "waiting_on": "upstream checks"},
+            {"key": "link", "title": "Linked", "waits_for_prs": [url(4), url(5)], "needed_for": "the release"}])
+        store.report_prs("github", [{"url": url(4), "state": "closed"}, {"url": url(5), "state": "unreadable"}])
         store.claim("proxy", "boss", "Shop")
         asked = [store.ask("proxy", "Shop", f"Question {n}?", task="pay", options=["yes", "no"], session="s-run")["id"]
                  for n in range(5)]
@@ -134,7 +136,7 @@ class EnglishBoard(unittest.TestCase):
                 store.report_sessions("x", [{"name": "s-run", "state": "running", "updated_at": clock[0] - when},
                                             {"name": "s-wait", "state": "waiting", "question": "Which one?"}])
             seen += [store.spaces(), store.space("Store"), {"changes": store.changes(0)["changes"]}]
-            seen += [store.task("Store", key) for key in ("pay", "wait", "text", "gone", "shut")]
+            seen += [store.task("Store", key) for key in ("pay", "wait", "text", "gone", "shut", "link")]
         for call, error in ((lambda: store.answer(user, asked[2], choice="yes"), ValueError),
                             (lambda: store.answer(user, "d999", choice="yes"), LookupError),
                             (lambda: store.answer(user, asked[0]), ValueError),

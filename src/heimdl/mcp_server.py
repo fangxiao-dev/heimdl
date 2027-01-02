@@ -13,9 +13,11 @@ S = {"type": "string"}
 L = {"type": "array", "items": S}
 TASK = {"type": "object", "required": ["key"], "properties": {
     "key": S, "title": S, "status": {**S, "description": "现状"}, "next": {**S, "description": "下一步"},
-    "waiting_on": {**S, "description": "在等的外部的事（别人答复、真机试验等）；等板上别的任务用 waits_for"},
+    "waiting_on": {**S, "description": "在等的外部的事（别人答复、真机试验等），程序不会核；等板上别的任务用 waits_for，等 PR 合入用 waits_for_prs"},
+    "waits_for_prs": {**L, "description": "在等哪些 PR 合入，填完整链接，不管 PR 归谁、在哪个空间；合入后卡自己进“能推进”。直接传数组是整体替换"},
+    "needed_for": {**S, "description": "没有等的这件，具体哪一步做不了（一句话，可不填）"},
     "waits_for": {**L, "description": "在等本空间的哪些任务，填任务 key；页面显示任务名、画进依赖视图，它们都收口后这张卡自动冒出来。"
-                                      "只是排队顺序（一个个提交）不算依赖，写在 waiting_on。"
+                                      "只是排队顺序（一件件做）不是等待：用 state=planned，别写成在等。"
                                       "直接传数组是整体替换"},
     "group": {**S, "description": "组名：页面上同组任务放一张卡；同一摊用同一个写法，传空串拿出来"},
     "stage": {**S, "description": "短进度：空间页任务行右侧一句话，最多 12 个字（如“最后一轮审阅”“等上游评审”）；传空串清掉。"
@@ -24,7 +26,7 @@ TASK = {"type": "object", "required": ["key"], "properties": {
     "state": {**S, "enum": ["active", "planned", "paused", "done"],
                                 "description": "planned=未开工，done=收口"},
     "related": L, "sessions": {**L, "description": "绑定会话的登记名"}, "prs": {**L, "description": "PR 链接"},
-    "add_waits_for": L, "remove_waits_for": L, "add_sessions": L, "remove_sessions": L, "add_prs": L, "remove_prs": L, "add_related": L, "remove_related": L}}
+    "add_waits_for": L, "remove_waits_for": L, "add_waits_for_prs": L, "remove_waits_for_prs": L, "add_sessions": L, "remove_sessions": L, "add_prs": L, "remove_prs": L, "add_related": L, "remove_related": L}}
 
 
 def tool(name, description, required=(), **properties):
@@ -34,7 +36,7 @@ def tool(name, description, required=(), **properties):
 
 # own 里用的叫法；没列的字段原样写
 NAMES = {"created": "新建", "title": "标题", "name": "改名", "status": "现状", "next": "下一步", "stage": "进度",
-         "group": "分组", "waiting_on": "在等", "waits_for": "等任务", "state": "状态", "sessions": "会话", "prs": "PR", "related": "关联",
+         "group": "分组", "waiting_on": "在等", "waits_for": "等任务", "waits_for_prs": "等 PR", "needed_for": "离不开的步骤", "state": "状态", "sessions": "会话", "prs": "PR", "related": "关联",
          "summary": "整体进展", "intro": "简介", "links": "链接", "project_dir": "项目目录", "asked": "提问",
          "answered": "记答复", "reanswered": "改答复", "processed": "处理", "written": "留言", "space": "认领"}
 
@@ -180,6 +182,7 @@ def delta(url, since, space, mine):
               + f"：{clip(words, 40)}" for item, words in items]
     return strip({"cursor": upto, "changes": list(lines.values()),
                   "own": [f"{head}：{'、'.join(names)}" for head, names in own.items()], "open": opened,
+                  "ready": brief.get("ready", []),
                   "mismatches": [brief_mismatch(m, bool(space)) for m in brief["mismatches"]],
                   "hints": brief["hints"]})
 

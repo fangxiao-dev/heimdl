@@ -222,6 +222,7 @@ a.chip:hover{background:var(--teal-soft)}
 .now .nn,.now .nw{display:grid;grid-template-columns:16px minmax(0,1fr);column-gap:5px;color:var(--ink2)}
 .now .nn{font-size:15px}
 .now .nw{font-size:14.5px}
+.now .nf{color:var(--muted);font-size:13.5px}
 .now i{font-style:normal;color:var(--muted)}
 .now .nw i svg.i{vertical-align:-2px}
 /* 关键变化：时间一列定宽，内容换行不钻到时间下面 */

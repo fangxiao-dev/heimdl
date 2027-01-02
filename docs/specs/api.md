@@ -36,7 +36,7 @@ A write returns what was stored. `update`, `ask`, `answer`, `done`, `claim` and 
 
 ### Task fields
 
-`key` (required), `title` (required for a new task), `status`, `next`, `waiting_on`, `state` (`active planned paused done`), `group`, `stage` (at most 12 characters), and the lists `waits_for`, `sessions`, `prs`, `related`. Sending a list replaces it; `add_<name>` and `remove_<name>` change one entry. Only the fields sent are changed, and one request succeeds or fails as a whole.
+`key` (required), `title` (required for a new task), `status`, `next`, `waiting_on`, `needed_for`, `state` (`active planned paused done`), `group`, `stage` (at most 12 characters), and the lists `waits_for`, `waits_for_prs` (full links), `sessions`, `prs`, `related`. Sending a list replaces it; `add_<name>` and `remove_<name>` change one entry. Only the fields sent are changed, and one request succeeds or fails as a whole.
 
 ## Reading
 
@@ -46,7 +46,7 @@ A write returns what was stored. `update`, `ask`, `answer`, `done`, `claim` and 
 | `GET /api/spaces` | Home. `spaces[]` in display order, `unassigned[]`, `digest`, `user`, `lang`, `cursor`, `now` |
 | `GET /api/space?name=` | One space: its fields, `owner`, `tasks[]`, `decisions[]` and `loose_messages[]` not tied to a task, `groups[]`, `queued[]`, `tucked`, `graph`, `session_mismatches[]`, `unassigned[]`, `pending_count`, `waiters`, `agent_waiting`, `updated_at`, `updated_by`, `cursor` |
 | `GET /api/task?space=&task=` | A task card with all its decisions and messages, `related_tasks` and the latest 50 `changes` |
-| `GET /api/brief[?space=]` | A short overview for agents: unfinished `tasks`, open `decisions` and `messages`, `spaces` with `owner`, `mismatches`, `hints`, `cursor`, and `closed` keys when one space is asked for |
+| `GET /api/brief[?space=]` | A short overview for agents: unfinished `tasks`, open `decisions` and `messages`, `ready` (cleared tasks), `spaces` with `owner`, `mismatches`, `hints`, `cursor`, and `closed` keys when one space is asked for |
 | `GET /api/changes?since=` | Up to 500 changes after a cursor, each with a readable `text`, and the new `cursor` |
 | `GET /api/prs`, `GET /api/watched` | For adapters: links to read, and session names to keep watching |
 | `GET /api/digest` | For the digest: switch, interval and where each session stands |
@@ -59,7 +59,7 @@ The stored task fields (including `closed_at`, `updated_at`, `updated_by`) plus:
 - `decisions[]`, `messages[]`: not yet processed.
 - `facts[]`: one per bound session: `name state question waiting detail error read_at updated_at link reply`, `progress_at` (when the session last moved), and `doing` (titles of the running tasks it is on).
 - `pr_facts[]`: `url state ci title error read_at review conflict`. `state` is `open draft merged closed unread unreadable`; `ci` is `failed pending incomplete passed none` or empty.
-- `waits[{key, title, done}]`, `ready`, `passed[]`, `unknown[]`, `blocks`: see [Waiting](tasks-and-dependencies.md#waiting).
+- `waits[{key, title, done}]`, `ready` (every task in `waits_for` is closed), `pr_waits[{url, met, state}]`, `cleared`, `stuck[]` (prerequisites that only need closing), `passed[]`, `unknown[]`, `blocks`: see [Waiting](tasks-and-dependencies.md#waiting).
 - `pr_refs[]`: pull request links named in the task's text.
 - `mismatches[]`, `pending`, `folded`, `changed_at`, `seq`.
 
@@ -88,7 +88,8 @@ A decision: `id` (`d1`) `space task question background options suggestion sessi
 | `card_idle` | An active task with no session has not been written for four hours |
 | `stage_done`, `stage_bare_wait`, `stale_wait` | The stage says finished, waiting for nothing named, or working while a wait remains |
 | `prs_merged` | Every pull request is merged or closed and the task was not written since |
-| `waits_done`, `wait_unknown` | A prerequisite has arrived, or what is waited for cannot be told |
+| `waits_done`, `wait_unknown` | What was waited for has arrived, or cannot be told |
+| `wait_closed`, `wait_stuck`, `wait_move` | An awaited link was closed unmerged, a prerequisite only needs closing, or a merge is written as words |
 | `unreadable` | A bound session cannot be read |
 
 ## MCP
@@ -113,7 +114,7 @@ Write tools return `ok` with the id or fields that changed, and `mismatches` whe
 | Command | Purpose |
 |---|---|
 | `brief [space]`, `show <space> [task]`, `changes --since N` | Read |
-| `update <json or ->`, `task <space> <key> [--title --status --next --stage --state --group --waiting-on ...]` | Write tasks. Lists: `--session --pr --related --waits-for`, each with `--add-` and `--remove-` forms |
+| `update <json or ->`, `task <space> <key> [--title --status --next --stage --state --group --waiting-on --needed-for ...]` | Write tasks. Lists: `--session --pr --related --waits-for --waits-for-pr`, each with `--add-` and `--remove-` forms |
 | `ask <space> <question> [--task --background --option --suggestion --session]` | Ask the user |
 | `inbox [--space]`, `done <id> <result>`, `chat <id> <words> [--result]` | Handle answers. Without `--me` or `TB_SESSION`, `inbox` only reads and marks nothing, with or without `--space` |
 | `claim <space> <session>`, `release <space> <session>` | Responsibility for a space |

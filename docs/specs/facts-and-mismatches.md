@@ -19,7 +19,10 @@ A mismatch is a contradiction the board can prove. Examples:
 - a session is waiting for an answer, but no decision covers its question
 - a task is active, but its session has ended
 - a session has moved on, but its task has not been updated for two hours
-- every prerequisite is closed, but the task still says it is waiting
+- everything a task waits for has arrived, but the task still records the wait
+- an awaited pull request was closed without merging
+- a prerequisite's pull requests are all merged, but nobody has closed it, so the task behind it stays blocked. The blocked task is told; nothing is closed
+- `waiting_on` words a merge that should be in `waits_for_prs`
 - every pull request is merged or closed, but the task has not been updated since
 - a session belongs to no task
 

@@ -945,7 +945,7 @@ class Rules(Base):
         brief = self.store.brief("甲")
         self.assertEqual(brief["tasks"], [{"space": "甲", "key": "t1", "title": "任务一"}])
         self.assertEqual(set(brief),
-                         {"tasks", "decisions", "messages", "cursor", "mismatches", "hints", "spaces", "closed"})
+                         {"tasks", "decisions", "messages", "ready", "cursor", "mismatches", "hints", "spaces", "closed"})
 
     # ---- 分组 ----
 
@@ -984,7 +984,7 @@ class Rules(Base):
         self.store = Store(self.db, self.clock)                 # 再开一次不重复补
         self.assertEqual(self.card()["group"], "第一批")
         db = sqlite3.connect(self.db)
-        self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 4)
+        self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 5)
         db.close()
 
     def test_groups_split_rows_closed_and_queued(self):
@@ -1081,7 +1081,7 @@ class Rules(Base):
         self.store = Store(self.db, self.clock)                 # 再开一次不重复补
         self.assertEqual(self.card()["stage"], "等上游评审")
         db = sqlite3.connect(self.db)
-        self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 4)
+        self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 5)
         db.close()
 
     # ---- 一个会话挂几张卡时的“还是旧的” ----
@@ -2523,7 +2523,8 @@ class Waits(Base):
         self.put("c", title="设置页", stage="等 #31 先合", waiting_on="#31 合入上游")
         card = self.card("c")
         self.assertEqual(card["waits"], [{"key": "a", "title": "导入停止", "done": False}])
-        self.assertEqual((self.view()["tucked"], self.card("a")["blocks"], self.kinds("c")), ({"c": "「导入停止」"}, 1, []))
+        # waiting_on 里写着等合入：提醒挪进 waits_for_prs
+        self.assertEqual((self.view()["tucked"], self.card("a")["blocks"], self.kinds("c")), ({"c": "「导入停止」"}, 1, ["wait_move"]))
         self.pr(31, "merged")
         card = self.card("c")
         self.assertEqual((card["passed"], card["ready"], card["display_state"]), (["#31 已合入"], False, "waiting"))
@@ -2661,6 +2662,165 @@ class Waits(Base):
         db.close()
         self.store = Store(self.db, self.clock, user="Sam")
         self.assertEqual((self.card("a")["waits_for"], self.card("a")["waits"], self.card("a")["blocks"]), ([], [], 0))
+
+
+class CheckedWaits(Base):
+    """等 PR 合入写成字段：合了自己解开；读不到、关掉、过期都不算。"""
+    PR = "https://github.com/u/r/pull/{}"
+
+    def setUp(self):
+        super().setUp()
+        self.clock = Clock()
+        self.store = Store(self.db, self.clock)
+        self.store.update("p", "甲", intro="一摊事", tasks=[{"key": "a", "title": "等合入的事"}])
+        self.store.update("p", "乙", intro="另一摊", tasks=[{"key": "b", "title": "别人的 PR", "prs": [self.PR.format(7)]}])
+
+    def put(self, key, **fields):
+        self.clock.t += 1
+        self.store.update("p", "甲", tasks=[{"key": key, **fields}])
+
+    def card(self, key="a"):
+        return next(c for c in self.store.space("甲")["tasks"] if c["key"] == key)
+
+    def read(self, number, state, **more):
+        self.store.report_prs("github", [{"url": self.PR.format(number), "state": state, "ci": "passed", **more}])
+
+    def said(self, key="a"):
+        return {m["kind"]: m["text"] for m in self.store.brief("甲")["mismatches"] if key in m["tasks"]}
+
+    def ready(self):
+        return [(r["space"], r["key"]) for r in self.store.brief()["ready"]]
+
+    def test_a_merge_elsewhere_clears_a_task_with_no_lines(self):
+        self.put("a", waits_for_prs=[self.PR.format(7)], stage="等合入")
+        self.assertEqual(self.store.prs()["unread"], [self.PR.format(7)])      # 适配层会去读它
+        self.read(7, "open")
+        card, view = self.card(), self.store.space("甲")
+        self.assertEqual((card["display_state"], card["cleared"], card["pr_waits"]),
+                         ("waiting", False, [{"url": self.PR.format(7), "met": False, "state": "open"}]))
+        self.assertEqual((view["tucked"], view["graph"]["columns"], self.ready()), ({"a": "#7"}, [], []))
+        self.put("a", stage="等")      # 短进度没说等什么也收得起来：字段里说清了
+        self.assertEqual(self.store.space("甲")["tucked"], {"a": "#7"})
+        self.put("a", stage="等合入")
+        self.read(7, "open", review="approved")      # 新评审、新提交不算解开，也不提醒
+        self.assertEqual((self.card()["cleared"], self.said()), (False, {}))
+        self.read(7, "merged")
+        card, view = self.card(), self.store.space("甲")
+        self.assertEqual((card["cleared"], card["display_state"], card["state"]), (True, "stalled", "active"))
+        self.assertEqual((view["tucked"], view["graph"]["columns"], view["graph"]["lone"]), ({}, [["a"]], []))
+        self.assertEqual(self.ready(), [("甲", "a")])
+        self.assertIn("#7 已合入", self.said()["waits_done"])
+        self.assertIn("等合入", self.said()["waits_done"])      # 短进度还写着在等，引出来
+        self.assertNotEqual(next(c for c in self.store.space("乙")["tasks"])["state"], "done")
+
+    def test_only_a_read_that_said_merged_counts(self):
+        self.put("a", waits_for_prs=[self.PR.format(7)])
+        self.assertEqual((self.card()["cleared"], self.card()["pr_waits"][0]["state"]), (False, "unread"))
+        self.read(7, "unreadable")
+        self.assertEqual((self.card()["cleared"], self.ready()), (False, []))
+        self.read(7, "open")
+        self.clock.t += 3600      # 过期
+        self.assertEqual((self.card()["cleared"], self.card()["pr_waits"][0]["state"]), (False, "unreadable"))
+        self.read(7, "closed")
+        self.assertEqual((self.card()["cleared"], self.card()["display_state"]), (False, "waiting"))
+        self.assertIn("#7", self.said()["wait_closed"])
+        self.read(7, "merged")
+        self.read(7, "unreadable")      # 合过之后读不到：不倒退
+        self.assertEqual((self.card()["cleared"], self.card()["pr_waits"][0]["state"]), (True, "merged"))
+
+    def test_every_condition_has_to_be_met(self):
+        self.put("t", title="前置", state="done")
+        self.put("a", waits_for=["t"], waits_for_prs=[self.PR.format(7)])
+        self.read(7, "open")
+        card = self.card()
+        self.assertEqual((card["ready"], card["cleared"], card["display_state"]), (True, False, "waiting"))
+        self.assertEqual((self.store.space("甲")["tucked"], self.said()), ({"a": "#7"}, {}))
+        self.read(7, "merged")
+        self.put("a", waiting_on="法务回信")
+        self.assertEqual((self.card()["cleared"], self.card()["display_state"]), (False, "waiting"))
+        self.put("a", waiting_on="")
+        self.assertTrue(self.card()["cleared"])
+
+    def test_the_blocked_task_is_told_when_a_prerequisite_only_needs_closing(self):
+        self.put("t", title="前置", prs=[self.PR.format(8), self.PR.format(9)])
+        self.put("a", waits_for=["t"])
+        self.read(8, "merged")
+        self.read(9, "open")
+        self.assertNotIn("wait_stuck", self.said())
+        self.read(9, "merged")
+        self.assertIn("前置「前置」的 PR 都合了，卡还没收口", self.said()["wait_stuck"])
+        self.assertEqual((self.card()["cleared"], self.card("t")["state"]), (False, "active"))      # 只提醒，不收口
+
+    def test_a_merge_written_as_words_is_asked_to_move_into_the_field(self):
+        self.put("a", waiting_on=f"{self.PR.format(7)} 合入")
+        self.assertIn("waits_for_prs", self.said()["wait_move"])
+        self.assertFalse(self.card()["cleared"])
+        self.put("a", waiting_on=f"{self.PR.format(7)} 的审阅")
+        self.assertNotIn("wait_move", self.said())
+
+    def test_planned_comes_out_of_the_queue_and_paused_stays(self):
+        self.put("q", title="排着的", state="planned", waits_for_prs=[self.PR.format(7)])
+        self.put("z", title="搁置的", state="paused", waits_for_prs=[self.PR.format(7)])
+        self.read(7, "merged")
+        view = self.store.space("甲")
+        self.assertEqual(view["queued"], ["z"])
+        self.assertEqual((self.card("q")["state"], view["graph"]["columns"], self.ready()), ("planned", [["q"]], [("甲", "q")]))
+
+    def test_bad_links_are_refused_and_closed_tasks_are_protected(self):
+        for value in (["#7"], ["7"], ["看 https://x/1"]):
+            with self.subTest(value), self.assertRaisesRegex(ValueError, "完整链接"):
+                self.store.update("p", "甲", tasks=[{"key": "a", "waits_for_prs": value}])
+        self.put("a", state="done")
+        for field in ({"waits_for_prs": [self.PR.format(7)]}, {"needed_for": "发版"}):
+            with self.subTest(field), self.assertRaisesRegex(ValueError, "已收口"):
+                self.store.update("p", "甲", tasks=[{"key": "a", **field}])
+
+    def test_what_changed_is_a_sentence_and_a_newly_awaited_link_is_read_again(self):
+        self.read(7, "open")
+        self.clock.t += 3600
+        self.put("a", waits_for_prs=[self.PR.format(7)], needed_for="发版说明")
+        self.assertEqual(self.store.prs()["unread"], [self.PR.format(7)])      # 过期的旧读数扔掉，马上重读
+        texts = [c["text"] for c in self.store.task("甲", "a")["changes"]]
+        self.assertIn("在等 PR 合入：#7", texts)
+        self.assertIn("离不开的步骤：发版说明", texts)
+        self.read(7, "open")
+        self.read(7, "merged")      # 只是在等它的任务，也记得到状态变化
+        self.assertIn("PR #7：已合入，CI 通过", [c["text"] for c in self.store.task("甲", "a")["changes"]])
+
+    def test_an_old_database_gains_the_columns_and_old_waits_read_as_before(self):
+        self.put("a", waiting_on="法务回信", stage="等回信")
+        before = self.card()
+        db = sqlite3.connect(self.db)
+        db.executescript("ALTER TABLE tasks DROP COLUMN waits_for_prs; ALTER TABLE tasks DROP COLUMN needed_for;"
+                         " DROP TABLE pr_merged; PRAGMA user_version=4;")
+        db.close()
+        self.store = Store(self.db, self.clock)
+        after = self.card()
+        db = sqlite3.connect(self.db)
+        self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 5)
+        db.close()
+        self.assertEqual({k: before[k] for k in ("waiting_on", "stage", "display_state", "waits", "passed", "unknown")},
+                         {k: after[k] for k in ("waiting_on", "stage", "display_state", "waits", "passed", "unknown")})
+        self.assertEqual((after["waits_for_prs"], after["needed_for"], after["cleared"]), ([], "", False))
+
+    def test_the_command_line_and_mcp_write_the_new_fields(self):
+        server = make_server(self.db, 0)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        url = f"http://127.0.0.1:{server.server_address[1]}"
+        done = subprocess.run([sys.executable, str(APP / "tb.py"), "--url", url, "--by", "p", "task", "甲", "a",
+                               "--add-waits-for-pr", self.PR.format(7), "--needed-for", "发版"],
+                              capture_output=True, env=ENV, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stderr.decode("utf-8", "replace"))
+        mcp_server.run_tool(url, "board_update", {"space": "甲", "tasks": [{"key": "a", "add_waits_for_prs": [self.PR.format(9)]}]}, "p")
+        self.assertEqual((self.card()["waits_for_prs"], self.card()["needed_for"]), ([self.PR.format(7), self.PR.format(9)], "发版"))
+        self.read(7, "merged")
+        self.read(9, "merged")
+        for args in ({}, {"since": 0}):
+            with self.subTest(args):
+                got = mcp_server.run_tool(url, "board_status", args, "p")
+                self.assertEqual([r["key"] for r in got["ready"]], ["a"])
 
 
 class Graph(Base):

@@ -10,6 +10,10 @@ One card for each space: name, overall progress, and the most urgent decision if
 
 Back, the space name and the view switch share one line; the switch moves to its own line when they do not fit. The overall progress sits below. The header does not count the decisions waiting: they are visible in the list, in yellow.
 
+## Waits on links
+
+A task that waits for pull requests says so with their numbers, each a link, and notes the ones that were closed without merging or cannot be read. What it needs them for is shown in the task. Once they have arrived the row says there is nothing left to wait for.
+
 ## Space: list view (default)
 
 A single column with one card per group and one row per task.
