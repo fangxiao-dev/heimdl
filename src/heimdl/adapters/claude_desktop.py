@@ -84,8 +84,12 @@ class Desktop:
                 return {"name": name, "state": "unreadable", "error": t("adapter.badState", state=status)}
             at = (data.get("statusUpdatedAt") or data.get("updatedAt") or 0) / 1000
             waiting = data.get("waitingFor") if status == "waiting" else ""
-            return self._report(name, ident, STATES[status], data.get("sessionId") or "", data.get("cwd") or "", at or None,
-                                question=waiting if isinstance(waiting, str) else "", children=int(status == "shell"))
+            agents = safely(lambda: reader.subagents(self.home, data), 0)     # 数不出来按没有，不能连累状态本身
+            # 主控停着、子代理还在干：和后台会话一样报在跑，带上几个在干
+            state = "running" if agents and STATES[status] == "done" else STATES[status]
+            return self._report(name, ident, state, data.get("sessionId") or "", data.get("cwd") or "", at or None,
+                                question=waiting if isinstance(waiting, str) else "",
+                                children=agents + int(status == "shell"))
         except Exception as exc:
             return {"name": name, "state": "unreadable", "error": t("adapter.cannotRead", why=type(exc).__name__)}
 

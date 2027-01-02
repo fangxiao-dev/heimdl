@@ -18,6 +18,8 @@ With `desktop` switched on, the `claude_code` adapter also reads sessions of the
 
 Only desktop sessions count. Command-line and child sessions are not reported from their registrations. Nor is a side chat, a session the app has titled `Side chat`: it is a question beside a session, and it is listed only when mapped by ID.
 
+A subagent counts as working if its record carries no end mark and its last line is less than 30 minutes old, and was written since the process started. The marks are the ones the app keeps beside the record (finished, stopped by the user, stopped for a copy). One that cannot be read does not count.
+
 The time of a desktop session is that of the last message in its record. Without one, it is when the status last changed, or for a closed process the last activity the app lists. The file time of a record is not used.
 
 | What was read | Reported |
@@ -25,6 +27,7 @@ The time of a desktop session is that of the last message in its record. Without
 | A running process, busy | running |
 | A running process, waiting | waiting |
 | A running process, idle, or with only a background command left | done |
+| The same, while a subagent of it is still working | running, with the number of subagents |
 | A running process with another status | unreadable |
 | A running desktop process that does not say which session it is | counts as a registration that cannot be read |
 | No process, and the app lists the session | done. The app closes the processes of idle sessions |

@@ -87,6 +87,71 @@ class Desktop(unittest.TestCase):
         self.keep()
         self.assertEqual(self.collect({"ctl": A})["ctl"]["updated_at"], 1800000000.0)
 
+    def agent(self, name, ago=0, said_ago=None, meta={}, ident=A):
+        """一个子代理的记录和元数据；ago 是文件时间，said_ago 是最后一条记录的时间。meta=None 不写元数据。"""
+        folder = Path(self.tmp.name) / "projects" / "p" / f"s-{ident}" / "subagents"
+        folder.mkdir(parents=True, exist_ok=True)
+        said = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.now - (ago if said_ago is None else said_ago)))
+        log = folder / f"agent-{name}.jsonl"
+        log.write_text(json.dumps({"type": "user", "timestamp": said}) + "\n" + json.dumps({"type": "system"}) + "\n",
+                       encoding="utf-8")
+        os.utime(log, (self.now - ago, self.now - ago))
+        if meta is not None:
+            (folder / f"agent-{name}.meta.json").write_text(
+                meta if isinstance(meta, str) else json.dumps(meta), encoding="utf-8")
+
+    def working(self, **more):
+        fact = self.collect({"ctl": A}, **more)["ctl"]
+        return fact["state"], fact["children"]
+
+    def test_a_stopped_session_with_a_working_subagent_is_running(self):
+        self.register(status="idle", startedAt=(self.now - 7200) * 1000)
+        self.assertEqual(self.working(), ("done", 0))
+        self.agent("one")
+        self.agent("two", ago=20 * 60)
+        self.assertEqual(self.working(), ("running", 2))
+        for status, want in (("shell", ("running", 3)), ("busy", ("running", 2)), ("waiting", ("waiting", 2))):
+            self.register(status=status, startedAt=(self.now - 7200) * 1000)
+            self.assertEqual(self.working(), want, status)
+
+    def test_what_does_not_count_as_a_working_subagent(self):
+        self.register(status="idle", startedAt=(self.now - 7200) * 1000)
+        self.agent("finished", meta={"finished": True})
+        self.agent("stopped", meta={"stoppedByUser": True})
+        self.agent("copied", meta={"stoppedForCopy": True})
+        self.agent("silent", ago=31 * 60)
+        self.agent("touched", ago=0, said_ago=31 * 60)          # 只是文件时间动了
+        self.agent("no-meta", meta=None)
+        self.agent("broken-meta", meta="{半截")
+        self.agent("someone-else", ident=B)
+        self.assertEqual(self.working(), ("done", 0))
+        self.agent("resumed", meta={"stoppedByUser": False})
+        self.assertEqual(self.working(), ("running", 1))
+        with mock.patch.object(desktop_sessions, "subagents", side_effect=RuntimeError("格式变了")), mock.patch("sys.stderr"):
+            self.assertEqual(self.working(), ("done", 0))       # 数不出来按没有，状态照报
+
+    def test_a_subagent_does_not_outlive_the_process(self):
+        self.agent("left", ago=120)
+        self.register(status="idle", startedAt=(self.now - 60) * 1000)      # 进程是后来才起的
+        self.assertEqual(self.working(), ("done", 0))
+        (self.sessions / f"{A}.json").unlink()
+        self.agent("fresh")
+        self.keep()
+        self.assertEqual(self.working(), ("done", 0))                       # 没有进程就没有子代理
+
+    def test_the_card_does_not_stall_while_a_subagent_works(self):
+        store = Store(Path(self.tmp.name) / "board.db")
+        store.update("proxy", "菜谱", intro="菜谱应用这一版", tasks=[{"key": "p1", "title": "第一批", "sessions": ["菜谱主控"]}])
+        self.register(status="idle")
+
+        def shown():
+            store.report_sessions("claude_code", list(self.collect(bound=store.watched()["bound"]).values()))
+            return store.space("菜谱")["tasks"][0]["display_state"]
+
+        self.assertEqual(shown(), "stalled")
+        self.agent("one")
+        self.assertEqual(shown(), "running")
+
     def test_side_chats_are_not_sessions_of_their_own(self):
         self.register(A, "Side chat")
         self.register(B, "起的别名", file="b")
@@ -260,12 +325,13 @@ reader = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(reader)
 live, broken = reader.registry(root)
 print(json.dumps([sys.path == before, sorted(set(sys.modules) & {"adapters", "core", "texts", "client"}), list(live), broken,
-                  reader.listed([root + "/app"], ident), reader.listed([root + "/app"], "local_*"), len(reader.app_dirs()) > 0]))
+                  reader.listed([root + "/app"], ident), reader.listed([root + "/app"], "local_*"), len(reader.app_dirs()) > 0,
+                  reader.subagents(root, live[ident])]))
 """
             done = subprocess.run([sys.executable, "-I", "-c", script, str(APP / "adapters" / "desktop_sessions.py"), tmp, A],
                                   capture_output=True, check=True)
         row = {"title": "菜谱主控", "archived": False, "sessions": ["then", "now"], "cwd": "", "at": 2.0}
-        self.assertEqual(json.loads(done.stdout), [True, [], [A], False, {A: row}, {}, True])
+        self.assertEqual(json.loads(done.stdout), [True, [], [A], False, {A: row}, {}, True, 0])
 
 
 if __name__ == "__main__":
