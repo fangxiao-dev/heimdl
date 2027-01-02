@@ -118,7 +118,7 @@ python src/heimdl/run.py --config run.json
 ```
 
 - `github` needs the [GitHub CLI](https://cli.github.com/), signed in. It also reads new comments on the links tasks are waiting on, and only reads. Put accounts to leave out, such as your agent's own or a noisy bot, in `"ignore_authors": ["name"]`.
-- `claude_code` reads background session state. Map a registered name to a job id, or set `discover` to the number of hours to pick up live sessions automatically.
+- `claude_code` reads background session state. Map a registered name to a job id, or set `discover` to the number of hours to pick up live sessions automatically. Add `"desktop": true` to read sessions of the Claude desktop app as well.
 - `hermes` reports a question the proxy asked in chat. It reads a small file that a hook on the host writes.
 
 **Model scan.** Add `"scan": {}` to `run.json`, provide an API key (`DEEPSEEK_API_KEY`) and switch it on in the settings panel: a model then looks for blocked tasks that may be able to move, at most every two hours, and leaves leads for your agent. It is **off by default**, and agents have no command to switch it on. Switched on, it sends blocked tasks, new changes, the comments read on their links and pull request titles to the model provider, so they leave this machine. Without the entry it does not exist.

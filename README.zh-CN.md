@@ -118,7 +118,7 @@ python src/heimdl/run.py --config run.json
 ```
 
 - `github` 需要已登录的 [GitHub CLI](https://cli.github.com/)。它还会读任务在等的链接上的新评论，只读不写。不想看的账号（比如你的 agent 自己用的号、话多的机器人）写进 `"ignore_authors": ["账号名"]`。
-- `claude_code` 读后台会话的状态。把登记名对到 job id，或把 `discover` 设为小时数，自动收进正在跑的会话。
+- `claude_code` 读后台会话的状态。把登记名对到 job id，或把 `discover` 设为小时数，自动收进正在跑的会话。加上 `"desktop": true`，Claude 桌面版的会话也一起读。
 - `hermes` 上报 proxy 在聊天里问过的问题，读的是宿主上一个钩子写出的小文件。
 
 **模型扫描。** 在 `run.json` 里加 `"scan": {}`、配好密钥（`DEEPSEEK_API_KEY`），再到设置面板里打开，模型才会找可能能解开的任务，最多每两小时一次，把线索留给你的 agent。**默认关闭**，agent 没有打开它的命令。打开后，卡着的任务、新的变化记录、相关链接上的评论原文和 PR 标题会发给模型服务商，离开本机。不写这一项就没有这个功能。

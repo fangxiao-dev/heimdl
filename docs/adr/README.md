@@ -14,3 +14,4 @@ Do not rewrite an accepted record. If the decision changes, add a new one and ma
 | [0006](0006-run-as-plain-scripts.md) | Run as plain scripts, not as an installed package |
 | [0007](0007-checked-waits-are-fields.md) | Store checked waits as fields |
 | [0008](0008-reminders-are-pulled-by-the-proxy.md) | Send reminders about waits to the proxy, not the page |
+| [0009](0009-desktop-sessions-share-the-adapter.md) | Read desktop sessions in the session adapter |

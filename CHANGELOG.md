@@ -19,3 +19,4 @@ Notable changes for people who use Heimdl. Nothing has been released yet.
 - New comments on the pull requests and issues a task is waiting on are listed for the agent running the space; the GitHub adapter reads them, and `ignore_authors` leaves accounts out.
 - Tasks that have waited for six hours, set-aside tasks, finished waits and closed pull requests are listed for the agent running the space (`brief`, `wait --hints`, `board_inbox`); `tb recheck` confirms that they still wait.
 - The page is in English, or in Chinese with `--lang zh`. English is the default; a database written under either opens under both.
+- The `claude_code` adapter can also read sessions of the Claude desktop app (`"desktop": true`, off without it). With the session digest on, their recent messages are sent to the model provider too.

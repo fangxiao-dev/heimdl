@@ -140,6 +140,6 @@ Started only when the launcher configuration has `scan`. See [Looking again](tas
 
 | Adapter | Settings |
 |---|---|
-| `claude_code` | `sessions` (registered name → job id), `interval` (seconds, default 30, under 300), `discover` (hours, default 24, 0 to switch off), `jobs_dir` |
+| `claude_code` | `sessions` (registered name → job id, or with `desktop` a `local_…` ID), `interval` (seconds, default 30, under 300), `discover` (hours, default 24, 0 to switch off), `jobs_dir`, `desktop` (`true` also reads [desktop sessions](facts-and-mismatches.md#claude-desktop-sessions-optional); off by default) |
 | `github` | `interval` (seconds, default 300); `ignore_authors` (accounts whose comments are not reported) |
 | `hermes` | `file`, `interval`. The file holds an object such as `{"name": "my-proxy", "question": "", "at": 1700000000}` (`at` in Unix seconds), written by a hook after each reply; an empty `question` means it asked nothing |
