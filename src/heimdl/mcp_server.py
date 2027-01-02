@@ -62,7 +62,8 @@ TOOLS = [
          "mismatches 归你处理；概览里 loud=true 的他看得到，其余页面上最多是个小标志。",
          space=S, task=S, since={"type": "integer", "description": "上次 board_status 返回的 cursor"}),
     tool("board_update", "建或改任务（可一次多个，只传要改的字段）。数组加减一项用 add_/remove_，直接传数组是整体替换。"
-         "新空间必须带 intro（100 字内）。成功只回实际改了哪些字段（changed）；"
+         "新空间必须带 intro（100 字内）。summary 每次带上都记为现在确认过，文字没变也一样，页面显示这个时间。"
+         "成功只回实际改了哪些字段（changed）；返回里有 reminder 说现状是几小时前写的：还对就把原话再报一次，不对就改。"
          "这个空间有自相矛盾或对不上的卡时附 mismatches，按里面的话当场改掉（board_ask、board_resolve、board_claim 同样）。",
          ["space"], space=S, intro=S, summary={**S, "description": "整体到哪了"}, project_dir=S, links=L, new_name=S,
          tasks={"type": "array", "items": TASK},
@@ -117,7 +118,7 @@ def short(url, name, result, mine):
             elif kind == "message":
                 messages.append(ref)
         out = {"ok": True, "space": space}
-        for key, value in (("changed", changed), ("space_changed", fields), ("messages", messages)):
+        for key, value in (("changed", changed), ("space_changed", fields), ("messages", messages), ("reminder", result.get("reminder"))):
             if value:
                 out[key] = value
     elif name == "board_ask":

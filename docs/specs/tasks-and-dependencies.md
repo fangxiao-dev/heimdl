@@ -4,6 +4,8 @@
 
 A space has a unique name and an introduction of at most 100 characters that says what belongs in it. The introduction is required when the space is created. A space can also hold a summary of overall progress, a project directory and links.
 
+The page shows when the summary was last written or confirmed. Any write that carries `summary` counts, also with the same words; writing anything else does not move it. Confirming with the same words records no change, so nothing is marked as new. When a task is written and the summary is two hours or more older than the space's latest task change, the reply carries a `reminder`; it blocks nothing and refreshes nothing.
+
 ## Tasks
 
 A task has a key that is unique within its space and does not change. Its title, status, next action, group, stage, bound sessions and pull request links can all change.

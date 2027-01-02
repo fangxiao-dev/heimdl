@@ -636,6 +636,10 @@ function foldable(box, name) {
     onclick: () => { mem.compose.set(name, false); render(); focusEl('menu:space:' + name); } }, tx('ui.collapse')));
   return box;
 }
+/* 现状那句，后面跟它最后一次写或确认的时间；被截成几行时时间停在右下角，不跟着截掉 */
+function summaryLine(sp, cls) {
+  return h('div', { class: 'sumline' }, h('p', { class: cls }, sp.summary), sp.summary_at && h('span', { class: 'at' }, tx('ui.summaryAt', { time: fmtTime(sp.summary_at) })));
+}
 function spaceCard(sp) {
   const nk = 's:' + sp.name, fresh = isNew(nk, sp.seq), p = sp.pending;
   const stats = dots([
@@ -648,7 +652,7 @@ function spaceCard(sp) {
     title: [sp.name, infoBtn(sp)], tag: fresh && h('span', { class: 'tag' }, tx('ui.updated')),
     menu: menuBtn('space:' + sp.name, sp.name, () => [{ text: tx('ui.message'), run: () => openCompose(sp.name) }, archiveItem(sp.name, '', sp.name, sp.pending_count)]),
     lines: [cardMessages(sp)],
-    sub: sp.summary && h('p', { class: 'sub clamp3' }, sp.summary),
+    sub: sp.summary && summaryLine(sp, 'sub clamp3'),
     bar: p && h('button', { class: 'ask', type: 'button', onclick: () => go({ space: sp.name, task: p.task || null }), 'aria-label': tx('ui.openQuestion') },
       h('b', null, tx('ui.yourCall')), h('span', { class: 'q' }, p.question), p.more > 0 && h('span', { class: 'more' }, tx('ui.moreQuestions', { n: p.more }))),
     foot: stats && h('div', { class: 'cardfoot' }, stats), open: () => go({ space: sp.name, task: null }) });
@@ -1180,7 +1184,7 @@ function renderHome() {
   const all = S.spaces.unassigned || [], lost = all.filter(hasLoud), calm = all.filter((f) => !hasLoud(f));
   mount($('#head'), [{ key: 'h', sig: JSON.stringify([calm.map(sessionSig), mem.peek.has('home'), minute()]), build: () => headNode('home', [h('h1', null, tx('ui.spaces'))], sessionNotes(calm)) }]);
   const spaces = S.spaces.spaces;
-  const items = spaces.map((sp) => ({ key: 's:' + sp.name, sig: JSON.stringify([sp, isNew('s:' + sp.name, sp.seq), composing(sp.name), uiSig('m:' + spaceDraft(sp.name))]), build: () => spaceCard(sp) }));
+  const items = spaces.map((sp) => ({ key: 's:' + sp.name, sig: JSON.stringify([sp, fmtTime(sp.summary_at), isNew('s:' + sp.name, sp.seq), composing(sp.name), uiSig('m:' + spaceDraft(sp.name))]), build: () => spaceCard(sp) }));
   if (lost.length) {   // 未归类会话排在有待定的空间之后、普通空间之前
     let at = 0; spaces.forEach((sp, i) => { if (sp.pending_count > 0) at = i + 1; });
     items.splice(at, 0, ...lost.map((f) => ({ key: 'f:' + f.name, sig: cardSig(f), build: () => sessionCard(f) })));
@@ -1228,10 +1232,10 @@ function renderSpace(r) {
   const unbound = sp.unassigned || [], calm = unbound.filter((f) => !hasLoud(f)), known = new Set(unbound.map((f) => f.name));
   const orphan = (sp.session_mismatches || []).filter((m) => !isLoud(m) && !(m.tasks || []).length && !known.has(m.session));
   const hk = 's:' + name;
-  mount($('#head'), [{ key: 'h:' + name, sig: JSON.stringify([sp.name, sp.intro, sp.summary, stats.map((n) => n.textContent), calm.map(sessionSig), orphan, mem.peek.has(hk), minute(), !!sp.graph, mem.view, sp.owner_link]), build: () => headNode(hk,
+  mount($('#head'), [{ key: 'h:' + name, sig: JSON.stringify([sp.name, sp.intro, sp.summary, sp.summary_at, stats.map((n) => n.textContent), calm.map(sessionSig), orphan, mem.peek.has(hk), minute(), !!sp.graph, mem.view, sp.owner_link]), build: () => headNode(hk,
     [h('h1', null, sp.name, infoBtn(sp))], sessionNotes(calm).concat(orphan.map((m) => h('p', { class: 'note' }, m.text))),
     h('button', { class: 'back', type: 'button', title: tx('ui.allSpaces'), 'aria-label': tx('ui.allSpaces'), 'data-focus': 'back', onclick: up }, icon('back')),
-    h('div', { class: 'htools' }, h('button', { class: 'chat', type: 'button', 'data-focus': 'leave', onclick: toMessageBox }, tx('ui.message')), chatLink(name, 'chat'), viewSwitch(sp), pageMenu()), (sp.summary || stats.length > 0) && h('div', { class: 'hsub' }, sp.summary && h('p', null, sp.summary), stats.length > 0 && h('div', { class: 'corner' }, dots(stats)))) }]);
+    h('div', { class: 'htools' }, h('button', { class: 'chat', type: 'button', 'data-focus': 'leave', onclick: toMessageBox }, tx('ui.message')), chatLink(name, 'chat'), viewSwitch(sp), pageMenu()), (sp.summary || stats.length > 0) && h('div', { class: 'hsub' }, sp.summary && summaryLine(sp, null), stats.length > 0 && h('div', { class: 'corner' }, dots(stats)))) }]);
   const sm = (sp.session_mismatches || []).filter(isLoud);
   mount($('#sm'), sm.length ? [{ key: 'sm', sig: JSON.stringify(sm), build: () => smNode(name, sm) }] : []);
   const closedAsking = depsOn(sp) ? sp.tasks.filter((t) => t.state === 'done' && rowState(t, sharedOf(sp, t.key)).full) : [];
