@@ -161,9 +161,14 @@ def batch(replies: list) -> list:
     return replies[:REPLY_BATCH]
 
 
+def links_in(waits: list, words: str) -> set[str]:
+    """等的 PR 链接和文字里写的完整链接。链接到第一个非 ASCII 字符为止，去掉锚点、参数和句末标点。"""
+    found = (re.match(r"https://[!-~]+", url) for url in waits + LINK.findall(words))
+    return {m[0].split("#")[0].split("?")[0].rstrip("/.,;:!\"'>]") for m in found if m}
+
+
 def reply_links(card) -> set[str]:
-    """这张卡上值得读回复的完整链接：等的 PR 和 waiting_on 里写的。去掉锚点、参数和句末标点。"""
-    return {url.split("#")[0].split("?")[0].rstrip("/.,;:!\"'>]") for url in card["waits_for_prs"] + LINK.findall(card["waiting_on"])}
+    return links_in(card["waits_for_prs"], card["waiting_on"])
 
 
 def conditions(card) -> str:
@@ -434,7 +439,21 @@ class Store:
                 return key
             self._log(db, by, space_id, key, "confirm", key, "unchanged")
         db.execute("UPDATE tasks SET updated_at=?,updated_by=? WHERE space_id=? AND key=?", (now, by, space_id, key))
+        self._watch_replies(db, space_id, key, old, now)
         return key
+
+    def _watch_replies(self, db, space_id, key, old, now):
+        """链接什么时候加到卡上，就从什么时候起算它的回复；拿掉或收口就忘掉；改措辞不动。"""
+        new = db.execute("SELECT * FROM tasks WHERE space_id=? AND key=?", (space_id, key)).fetchone()
+        was, has = (set() if row["state"] == "done" else links_in(json.loads(row["waits_for_prs"]), row["waiting_on"])
+                    for row in (old, new))
+        for url in was - has:
+            db.execute("DELETE FROM reply_watch WHERE space_id=? AND key=? AND url=?", (space_id, key, url))
+        for url in has - was:
+            db.execute("INSERT OR REPLACE INTO reply_watch VALUES(?,?,?,?)", (space_id, key, url, int(now)))
+        for url in has & was:       # 记起点之前就在卡上的链接：保住改动前的开始时间
+            if old["wait_since"]:
+                db.execute("INSERT OR IGNORE INTO reply_watch VALUES(?,?,?,?)", (space_id, key, url, int(old["wait_since"])))
 
     def _recheck(self, db, space_id, key):
         if self._task(db, space_id, key)["state"] == "done":
@@ -495,7 +514,8 @@ class Store:
             watching, now, added = self._watching(db), self.now(), 0
             for item in links:
                 url = text_of(item.get("url"), "url", True)
-                if url not in watching:
+                # 没在卡着、但起点还在的也收：两轮之间先评论再合入，最后几句不能丢
+                if url not in watching and not db.execute("SELECT 1 FROM reply_watch WHERE url=?", (url,)).fetchone():
                     continue
                 for one in item["comments"]:
                     if not isinstance(one, dict) or not isinstance(one.get("at"), (int, float)):
@@ -505,16 +525,10 @@ class Store:
                         url, text_of(one.get("id"), "id", True), text_of(one.get("author"), "author", True), bool(one.get("bot")),
                         one["at"], words if len(words) <= REPLY_MAX else words[:REPLY_MAX] + "…",
                         text_of(one.get("link"), "link"))).rowcount
-                for ident, key in watching[url]:
-                    # 起点：这张卡开始等的时候；不知道（升级前就在等）就从这次读算起，旧评论不报。改措辞不移动起点
+                for ident, key in watching.get(url, []):
+                    # 写任务时记过起点的不动。没记过的是升级前就在等的：用记下的开始时间，连那也没有就从这次读算起
                     since = db.execute("SELECT wait_since FROM tasks WHERE space_id=? AND key=?", (ident, key)).fetchone()[0]
-                    db.execute("INSERT OR IGNORE INTO reply_watch VALUES(?,?,?,?)", (ident, key, url, since or now))
-            # 卡上已经没有这条链接、或卡收口了：忘掉起点，下次再等时重新算
-            cards = {(ident, c["key"]): c for ident, s in self._board(db)[0].items() for c in s["cards"]}
-            for row in db.execute("SELECT * FROM reply_watch").fetchall():
-                card = cards.get((row["space_id"], row["key"]))
-                if not card or card["state"] == "done" or row["url"] not in reply_links(card):
-                    db.execute("DELETE FROM reply_watch WHERE space_id=? AND key=? AND url=?", (row["space_id"], row["key"], row["url"]))
+                    db.execute("INSERT OR IGNORE INTO reply_watch VALUES(?,?,?,?)", (ident, key, url, int(since or now)))
             return {"added": added}
 
     # ---- 重看清单 ----
@@ -536,11 +550,13 @@ class Store:
             if card["state"] == "done":
                 continue
             base = {"space": name, "key": card["key"], "title": card["title"]}
-            for url in reply_links(card):
+            listed_here = set()
+            for url in sorted(reply_links(card)) if card["state"] != "paused" else ():
                 for row in db.execute("SELECT r.* FROM replies r JOIN reply_watch w ON w.url=r.url AND r.at>=w.since"
                                       " WHERE w.space_id=? AND w.key=? AND w.url=?", (space_id, card["key"], url)):
-                    seen = f"{url} {row['id']}"
-                    if ("reply", card["key"], seen) not in told:
+                    seen = f"{row['link']} {row['id']}"
+                    if ("reply", card["key"], seen) not in told and seen not in listed_here:
+                        listed_here.add(seen)
                         out["replies"].append({**base, "author": row["author"], **({"bot": True} if row["bot"] else {}),
                                                "at": time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(row["at"])),
                                                "link": row["link"], "outside_text": row["text"], "_at": row["at"], "_mark": seen})

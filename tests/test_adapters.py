@@ -1,4 +1,5 @@
 """适配层测试：夹具目录和临时数据库，不碰真实数据。没有 adapters 目录时整组跳过。"""
+import itertools
 import json
 import os
 import queue
@@ -478,9 +479,9 @@ class Comments(unittest.TestCase):
 
     def test_conversation_reviews_and_line_comments_with_authors(self):
         with self.gh(self.node()) as run:
-            found = github.collect([self.PR, self.PR + "/files", "https://github.com/u/r", "https://x.example/doc"],
-                                   ignore=["me"])
-        self.assertEqual(run.call_count, 1)      # 同一条 PR 一轮只读一次，不是 PR/issue 的不读
+            found = self.collect([self.PR, self.PR + "/files", "https://github.com/u/r", "https://x.example/doc",
+                                  "https://evil.example/u/r/pull/1"], ignore=["me"])
+        self.assertEqual(run.call_count, 1)      # 同一条 PR 一轮只读一次；不是 PR/issue 的、别的主机都不读
         self.assertEqual([x["url"] for x in found], [self.PR, self.PR + "/files"])
         got = {c["id"]: (c["author"], c["bot"]) for c in found[0]["comments"]}
         self.assertEqual(got, {"G": ("ghost", False), "R": ("bot-x", True), "L": ("bot-x", True)})
@@ -491,18 +492,50 @@ class Comments(unittest.TestCase):
         self.assertEqual(argv[-1], f"u={self.PR}")
         self.assertNotIn("mutation", argv[-3])
         with self.gh(self.node()):
-            found = github.collect([self.PR], ignore=["BOT-X[bot]", "me"])
+            found = self.collect([self.PR], ignore=["BOT-X[bot]", "me"])
         self.assertEqual([c["id"] for c in found[0]["comments"]], ["G"])
+
+    def collect(self, links, **more):
+        return [{"url": url, "comments": said} for url, said in github.collect(links, **more) if said is not None]
+
+    def test_other_hosts_only_when_gh_host_names_them(self):
+        link = "https://ghe.example/u/r/pull/1"
+        with self.gh(self.node()) as run:
+            self.assertEqual(self.collect([link]), [])
+            self.assertEqual(run.call_count, 0)
+            with mock.patch.dict(github.os.environ, {"GH_HOST": "ghe.example"}):
+                self.assertEqual(len(self.collect([link])), 1)
+
+    def test_odd_data_is_taken_as_text_and_long_text_is_cut(self):
+        node = {"comments": {"nodes": [{"id": 7, "body": "长" * 9000, "createdAt": "2027-01-01T00:00:00Z", "author": {"login": 5}},
+                                       {"id": "", "body": "没有编号", "createdAt": "2027-01-01T00:00:00Z"}]}}
+        with self.gh(node):
+            got = self.collect([self.PR], ignore=["x"])[0]["comments"]
+        self.assertEqual([(c["id"], c["author"], len(c["text"])) for c in got], [("7", "5", 4001)])
+
+    def test_a_flood_is_reported_in_pieces_and_a_slow_round_resumes(self):
+        sent, clock = [], mock.Mock()
+        clock.time.side_effect = itertools.chain([5, 5], itertools.repeat(1000)).__next__
+        links = ["https://github.com/u/r/pull/1", "https://github.com/u/r/pull/2"]
+        many = [{"id": str(n), "author": "a"} for n in range(45)]
+        tried = {}
+        with mock.patch.object(github, "read_comments", lambda url, host, gh: many), \
+                mock.patch.object(github, "call", lambda *a: sent.append(a[2]["links"][0])), mock.patch.object(github, "time", clock):
+            github.report_comments("u", links, "gh", [], tried)      # 第一条读完就超时
+            self.assertEqual([(x["url"][-1], len(x["comments"])) for x in sent], [("1", 20), ("1", 20), ("1", 5)])
+            sent.clear()
+            github.report_comments("u", links, "gh", [], tried)
+        self.assertEqual(sent[0]["url"][-1], "2")      # 下一轮先读没轮到的
 
     def test_issue_and_a_failed_read(self):
         with self.gh({"comments": {"nodes": []}}):
-            self.assertEqual(github.collect(["https://github.com/u/r/issues/2"]),
+            self.assertEqual(self.collect(["https://github.com/u/r/issues/2"]),
                              [{"url": "https://github.com/u/r/issues/2", "comments": []}])
         for broken in (self.gh(None), self.gh({}, code=1, stderr="HTTP 502")):
             with broken, mock.patch("sys.stderr"):
-                self.assertEqual(github.collect([self.PR]), [])
+                self.assertEqual(self.collect([self.PR]), [])
         with mock.patch("sys.stderr"):
-            self.assertEqual(github.collect([self.PR], gh="没有这个命令"), [])
+            self.assertEqual(self.collect([self.PR], gh="没有这个命令"), [])
 
     def test_a_round_reads_comments_of_blocked_tasks_and_reports_them(self):
         tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)

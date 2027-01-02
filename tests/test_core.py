@@ -3128,8 +3128,7 @@ class Replies(Base):
 
     def test_waits_older_than_the_upgrade_start_at_the_first_read(self):
         db = sqlite3.connect(self.db)
-        db.execute("UPDATE tasks SET wait_since=0")
-        db.commit()
+        db.executescript("UPDATE tasks SET wait_since=0; DELETE FROM reply_watch;")
         db.close()
         posted = self.clock.t - 60
         self.assertEqual(self.read(self.said("1", at=posted))["added"], 1)
@@ -3138,16 +3137,46 @@ class Replies(Base):
         self.read(self.said("1", at=posted), self.said("2"))
         self.assertEqual(self.take(), ["话2"])
 
+    def test_the_start_is_taken_when_the_link_is_written(self):
+        self.put("b", title="先写链接", waiting_on=f"等回话 {self.ISSUE}：下周")
+        self.clock.t += 60
+        posted = self.clock.t
+        self.clock.t += 60
+        self.put("b", waiting_on=f"还在等 {self.ISSUE}", waits_for_prs=[self.PR + "9"])      # 第一次读之前就改过
+        self.read(self.said("1", at=posted), url=self.ISSUE)
+        self.assertEqual(self.take(), ["话1"])
+        self.put("b", waiting_on="")
+        self.clock.t += 60
+        between = self.clock.t
+        self.clock.t += 60
+        self.put("b", waiting_on=f"又要等 {self.ISSUE}")      # 拿掉又写回，中间没有读过
+        self.read(self.said("2", at=between), url=self.ISSUE)
+        self.assertEqual(self.take(), [])
+
+    def test_the_same_second_and_the_same_thread_written_two_ways(self):
+        self.clock.t += 0.5
+        self.put("a", waits_for_prs=[])
+        self.put("a", waits_for_prs=[self.PR], waiting_on=f"也看 {self.PR}/files")
+        comment = self.said("1", at=int(self.clock.t))
+        self.read(comment)
+        self.read(comment, url=self.PR + "/files")
+        self.assertEqual(self.take(), ["话1"])
+        self.assertEqual(self.take(), [])
+
+    def test_said_just_before_the_merge_but_read_after_it(self):
+        self.store.report_prs("github", [{"url": self.PR, "state": "merged"}])
+        self.read(self.said("1"))
+        self.assertEqual(self.take(), ["话1"])
+
     def test_a_new_wait_starts_over_and_a_finished_card_drops_out(self):
         self.read(self.said("1"))
         self.assertEqual(self.take(), ["话1"])
         self.clock.t += 60
         between = self.clock.t
         self.put("a", waits_for_prs=[])
-        self.read()
         self.clock.t += 60
         self.put("a", waits_for_prs=[self.PR])
-        self.read(self.said("1"), self.said("2", at=between))
+        self.read(self.said("1"), self.said("2", at=between - 30))
         self.assertEqual(self.take(), [])      # 中间没在等的那段不算
         self.read(self.said("3"))
         self.put("a", state="done")
