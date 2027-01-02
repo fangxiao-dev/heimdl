@@ -147,6 +147,19 @@ def waiting_stage(stage: str) -> str:
     return stage if WAIT_STAGE.match(stage) else ""
 
 
+def conditions(card) -> str:
+    """卡等的条件（不分先后）：换了条件，解开时要重新说一次。"""
+    return json.dumps(sorted(card["waits_for"]) + sorted(card["waits_for_prs"]), ensure_ascii=False)
+
+
+def ordered(lists: dict) -> dict:
+    """清单收尾：超时的跨空间一起排（没写理由的在前，再按等得久），去掉空清单。"""
+    lists["overdue"].sort(key=lambda e: (bool(e.get("needed_for")), e.get("_since", 0)))
+    for entry in lists["overdue"]:
+        entry.pop("_since", None)
+    return {kind: entries for kind, entries in lists.items() if entries}
+
+
 def wait_target(card, t) -> tuple[str, str]:
     """收起行上的（分组名, 链接）：在等哪件任务、哪个 PR、谁。短进度比 waiting_on 短而准，先看它；认不出归“其他”。
 
@@ -376,7 +389,8 @@ class Store:
         for name in ("prs", "waits_for_prs"):     # 新绑、新等的链接若只剩过期的旧读数，扔掉它，让上报方马上重读
             for url in set(json.loads(fields.get(name, "[]"))) - set(json.loads(old[name])):
                 db.execute("DELETE FROM prs WHERE url=? AND read_at<?", (url, now - PR_TTL))
-        if (any(n in fields and fields[n] != old[n] for n in ("waits_for", "waits_for_prs", "waiting_on"))
+        if (any(n in fields and sorted(json.loads(fields[n])) != sorted(json.loads(old[n])) for n in ("waits_for", "waits_for_prs"))
+                or ("waiting_on" in fields and fields["waiting_on"] != old["waiting_on"])
                 or ("stage" in fields and waiting_stage(fields["stage"]) != waiting_stage(old["stage"]))):
             db.execute("UPDATE tasks SET wait_since=? WHERE space_id=? AND key=?", (now, space_id, key))      # 等的换了，重新计时
         if recheck:
@@ -396,6 +410,8 @@ class Store:
                 db.execute("UPDATE tasks SET closed_at=? WHERE space_id=? AND key=?",
                            (now if value == "done" else None, space_id, key))
         if not changed and not created:
+            if recheck:       # 值都没变：只是确认，页面和变化记录不动
+                return key
             self._log(db, by, space_id, key, "confirm", key, "unchanged")
         db.execute("UPDATE tasks SET updated_at=?,updated_by=? WHERE space_id=? AND key=?", (now, by, space_id, key))
         return key
@@ -411,6 +427,10 @@ class Store:
         overdue=True 时确认当前超时清单里的全部（给了 space 就只管那一个）。
         """
         text_of(by, "by", True)
+        if not isinstance(overdue, bool):
+            raise ValueError("overdue 要是 true 或 false")
+        if overdue and keys:
+            raise ValueError("keys 和 overdue 只能给一个：overdue 是确认超时清单里的全部")
         with self._db() as db:
             if overdue:
                 spaces = self._board(db)[0]
@@ -436,8 +456,8 @@ class Store:
         """卡着、而且该派活的一方重看：没收口、没搁置、没解开，在等某样东西，且不是在等拍板人。"""
         if card["state"] in ("done", "paused") or card["cleared"]:
             return False
-        if any(d["status"] == "open" for d in card["decisions"]) or self._his_turn(card):
-            return False
+        if any(d["status"] == "open" for d in card["decisions"]) or self._his_turn(card) or any(f["waiting"] for f in card["facts"]):
+            return False      # 在等拍板人，或会话停下来问着话（那个另有提醒）
         return bool(open_waits(card) or unmet(card) or card["waiting_on"].strip() or WAIT_STAGE.match(card["stage"]))
 
     def _review(self, db, space_id, space):
@@ -449,13 +469,13 @@ class Store:
             if card["state"] == "done":
                 continue
             base = {"space": name, "key": card["key"], "title": card["title"]}
-            mark = str(card["wait_since"])
+            mark = conditions(card)
             if card["state"] == "paused":
                 out["paused"].append({**base, "cleared": card["cleared"]})
             if card["cleared"] and ("cleared", card["key"], mark) not in told:
                 out["cleared"].append({**base, "state": card["state"]})
             for link in card["pr_waits"]:
-                if link["state"] == "closed" and ("dead", card["key"], f"{link['url']} {mark}") not in told:
+                if link["state"] == "closed" and ("dead", card["key"], link["url"]) not in told:
                     out["dead"].append({**base, "link": link["url"]})
             since = max(card["wait_since"], card["checked_at"])
             if self._blocked(card) and (not since or now - since >= OVERDUE_AFTER):
@@ -464,9 +484,6 @@ class Store:
                 out["overdue"].append({**base, "waiting": "、".join(waiting + ([clip(words, 60)] if words else [])),
                                        **({"needed_for": card["needed_for"]} if card["needed_for"] else {}),
                                        **({"hours": int((now - since) / 3600)} if since else {}), "_since": since})
-        out["overdue"].sort(key=lambda e: (bool(e.get("needed_for")), e["_since"]))      # 没写理由的排前面，再按等得久
-        for entry in out["overdue"]:
-            del entry["_since"]
         return out
 
     def _deliver(self, db, spaces, scope, session):
@@ -482,20 +499,28 @@ class Store:
             owner = self._owner(db, ident)
             if owner and session != owner:
                 continue
-            lists = self._review(db, ident, space)
             cards = {c["key"]: c for c in space["cards"]}
+            # 不再解开、链接不再是关着的：忘掉告诉过，下次再到时重新说
+            # shortcut: 两次取件之间又开又合看不出来；要紧的话改成记状态变化的时刻
+            for row in db.execute("SELECT kind,key,mark FROM told WHERE space_id=? AND kind IN ('cleared','dead')", (ident,)).fetchall():
+                card = cards.get(row["key"])
+                still = card and (card["cleared"] if row["kind"] == "cleared" else
+                                  any(p["url"] == row["mark"] and p["state"] == "closed" for p in card["pr_waits"]))
+                if not still:
+                    db.execute("DELETE FROM told WHERE space_id=? AND kind=? AND key=? AND mark=?", (ident, row["kind"], row["key"], row["mark"]))
+            lists = self._review(db, ident, space)
             for entry in lists["cleared"]:
-                told(ident, "cleared", entry["key"], str(cards[entry["key"]]["wait_since"]))
+                told(ident, "cleared", entry["key"], conditions(cards[entry["key"]]))
                 out["cleared"].append(entry)
             for entry in lists["dead"]:
-                told(ident, "dead", entry["key"], f"{entry['link']} {cards[entry['key']]['wait_since']}")
+                told(ident, "dead", entry["key"], entry["link"])
                 out["dead"].append(entry)
             for kind, every in (("overdue", OVERDUE_AFTER), ("paused", PAUSED_EVERY)):
                 last = db.execute("SELECT at FROM told WHERE space_id=? AND kind=? AND key=''", (ident, kind)).fetchone()
                 if lists[kind] and (not last or now - last["at"] >= every):
                     told(ident, kind)
                     out[kind] += lists[kind]
-        return {kind: entries for kind, entries in out.items() if entries}
+        return ordered(out)
 
     def _check_waits(self, db, space_id, keys):
         """整批写完再查：只能等本空间别的任务，不许成环。同一请求里先用后建是合法的。"""
@@ -1233,9 +1258,13 @@ class Store:
         for label, url in found.values():
             if url:
                 links.setdefault(label, set()).add(url)
-        # 两个仓库同一个号：带上仓库名分开（链接去掉末尾的 pull/号）
-        return {key: "/".join(urlsplit(url).path.strip("/").split("/")[:-2]) + label if len(links.get(label, ())) > 1 and url else label
-                for key, (label, url) in found.items()}
+        # 两个仓库同一个号：带上仓库名分开（链接去掉末尾的 pull/号）；站点不同再带上站点
+        def full(label, url):
+            if not url or len(links.get(label, ())) < 2:
+                return label
+            host = urlsplit(url).netloc + "/" if len({urlsplit(u).netloc for u in links[label]}) > 1 else ""
+            return host + "/".join(urlsplit(url).path.strip("/").split("/")[:-2]) + label
+        return {key: full(label, url) for key, (label, url) in found.items()}
 
     def _his_turn(self, card) -> bool:
         return bool(self.his_turn.search(" ".join((card["stage"], card["waiting_on"], card["next"])))
@@ -1618,8 +1647,7 @@ class Store:
                             for ident, s in spaces.items() if only is None or ident == only
                             for c in s["cards"] if c["cleared"] and c["state"] != "paused"]
             lists = [self._review(db, ident, s) for ident, s in spaces.items() if only is None or ident == only]
-            out["review"] = {kind: [e for one in lists for e in one[kind]] for kind in ("overdue", "paused", "cleared", "dead")}
-            out["review"] = {kind: entries for kind, entries in out["review"].items() if entries}
+            out["review"] = ordered({kind: [e for one in lists for e in one[kind]] for kind in ("overdue", "paused", "cleared", "dead")})
             out["spaces"] = [{**{k: spaces[r["id"]][k] for k in ("name", "intro", "project_dir", "owner")}} for r in db.execute(
                 "SELECT id FROM spaces WHERE (? IS NULL OR id=?) ORDER BY name", args)]
             if space:       # 只在看一个空间时列：哪些 key 用过了

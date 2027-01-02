@@ -16,7 +16,7 @@ def out(value):
 
 
 def wait(url: str, space: str | None, by: str, me: str, interval: float, give_up: int, hints: bool = False) -> dict:
-    """没有新答复或留言就一直等；服务连续连不上就报错退出，不装作还在等。"""
+    """没有新答复或留言（带 --hints 时还有线索和重看清单）就一直等；服务连续连不上就报错退出，不装作还在等。"""
     failures = 0
     while True:
         try:

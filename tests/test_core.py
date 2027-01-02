@@ -2936,6 +2936,54 @@ class ReviewLists(Base):
         self.read("u/r", 4, "merged")
         self.assertEqual(self.take()["cleared"], ["c"])
 
+    def test_something_that_arrives_again_is_told_again(self):
+        self.put("t", title="前置", state="done")
+        self.put("a", waits_for=["t"])
+        self.put("b", title="等 PR", waits_for_prs=[self.PR.format("u/r", 1)])
+        self.read("u/r", 1, "closed")
+        self.assertEqual(self.take(), {"cleared": ["a"], "dead": ["b"]})
+        self.put("b", stage="等上游")      # 只是短进度变了，同一条关着的链接不再说
+        self.assertEqual(self.take(), {})
+        self.put("t", state="active")
+        self.read("u/r", 1, "open")
+        self.assertEqual(self.take(), {})
+        self.put("t", state="done")
+        self.read("u/r", 1, "closed")
+        self.assertEqual(self.take(), {"cleared": ["a"], "dead": ["b"]})
+
+    def test_a_session_asking_is_left_to_the_mismatches_and_order_is_not_a_change(self):
+        self.put("a", waiting_on="法务回信", sessions=["s"])
+        self.put("p", title="前一")
+        self.put("q", title="前二")
+        self.put("w", title="等两件", waits_for=["p", "q"])
+        self.hours(7)
+        self.store.report_sessions("x", [{"name": "s", "state": "waiting", "question": "怎么办？"}])
+        self.assertEqual(self.lists()["overdue"], ["w"])
+        self.store.recheck("p", "甲", ["w"])
+        self.hours(7)
+        self.put("w", waits_for=["q", "p"])      # 只换顺序，不重新计时
+        self.assertIn("w", self.lists()["overdue"])
+
+    def test_one_list_across_spaces_and_a_recheck_with_old_values_moves_nothing(self):
+        self.put("a", waiting_on="甲方", needed_for="发版")
+        self.store.update("p", "乙", intro="另一摊", tasks=[{"key": "z", "title": "没写理由的", "waiting_on": "乙方"}])
+        self.hours(7)
+        self.assertEqual(self.lists()["overdue"], ["z", "a"])
+        self.assertEqual(self.take()["overdue"], ["z", "a"])
+        before = (self.store.task("甲", "a")["updated_at"], self.store.changes(0)["cursor"])
+        self.clock.t += 5
+        self.put("a", title="等回信", recheck=True)
+        self.assertEqual((self.store.task("甲", "a")["updated_at"], self.store.changes(0)["cursor"]), before)
+        self.assertEqual(self.lists()["overdue"], ["z"])
+
+    def test_a_batch_confirmation_cannot_widen_itself(self):
+        self.put("a", waiting_on="甲方")
+        self.hours(7)
+        for bad in ({"overdue": "false"}, {"space": "甲", "keys": ["a"], "overdue": True}):
+            with self.subTest(bad), self.assertRaises(ValueError):
+                self.store.recheck("p", **bad)
+        self.assertEqual(self.lists()["overdue"], ["a"])
+
     def test_only_the_session_running_the_space_takes_delivery(self):
         self.put("a", waiting_on="法务回信")
         self.store.claim("boss", "boss", "甲")
@@ -3008,6 +3056,8 @@ class ReviewLists(Base):
         self.assertEqual(self.store.space("甲")["tucked"], {"a": "u/app#7", "b": "u/site#7"})
         self.put("b", waits_for_prs=[self.PR.format("u/app", 7)])
         self.assertEqual(self.store.space("甲")["tucked"], {"a": "#7", "b": "#7"})
+        self.put("b", waits_for_prs=["https://example.org/u/app/pull/7"])
+        self.assertEqual(self.store.space("甲")["tucked"], {"a": "github.com/u/app#7", "b": "example.org/u/app#7"})
 
 
 class Graph(Base):

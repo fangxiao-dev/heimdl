@@ -120,7 +120,7 @@ Write tools return `ok` with the id or fields that changed, and `mismatches` whe
 | `inbox [--space]`, `done <id> <result>`, `chat <id> <words> [--result]` | Handle answers. Without `--me` or `TB_SESSION`, `inbox` only reads and marks nothing, with or without `--space` |
 | `claim <space> <session>`, `release <space> <session>` | Responsibility for a space |
 | `recheck <space> <key>...`, `recheck --overdue [space]` | Confirm that tasks still wait |
-| `wait --me SESSION [--space X] [--hints]` | Block until an uncollected answer or message arrives, print it, exit 0 |
+| `wait --me SESSION [--space X] [--hints]` | Block until an uncollected answer or message arrives, or with `--hints` a hint or a list to look at again, print it, exit 0 |
 
 ## Session digest
 

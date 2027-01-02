@@ -28,4 +28,4 @@ An MCP server cannot wake an idle agent. To be woken, an agent keeps the wait co
 
 ## Command line
 
-The command line offers the same operations for scripts and for hosts without MCP. Unless it is given a session name (`--me` or `TB_SESSION`), `inbox` only reads: it marks nothing as seen. In addition, `wait` blocks until an uncollected answer or message appears in the caller's spaces, prints it and exits. While it runs, the board counts that session as listening.
+The command line offers the same operations for scripts and for hosts without MCP. Unless it is given a session name (`--me` or `TB_SESSION`), `inbox` only reads: it marks nothing as seen. In addition, `wait` blocks until an uncollected answer or message appears in the caller's spaces, prints it and exits; with `--hints` it also returns for a hint or for a [list to look at again](tasks-and-dependencies.md#looking-again). While it runs, the board counts that session as listening.
