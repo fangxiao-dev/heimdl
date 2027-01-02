@@ -215,7 +215,7 @@
   "ui.heldBy": "上游搁置：{what}",
   "ui.http": "服务返回 {status}",
   "ui.list": "、",
-  "ui.lone": "没有依赖 {n} 件：",
+  "ui.lone": "未开工或已搁置 {n} 件：",
   "ui.longest": "最长 {n} 步",
   "ui.loop": "互相等",
   "ui.mergeList": "等合入：",
@@ -541,7 +541,7 @@
   "ui.heldBy": "On hold upstream: {what}",
   "ui.http": "Server returned {status}",
   "ui.list": ", ",
-  "ui.lone": "No dependencies ({n}): ",
+  "ui.lone": "Planned or paused ({n}): ",
   "ui.longest": {
    "one": "Longest chain: {n} step",
    "other": "Longest chain: {n} steps"
