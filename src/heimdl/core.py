@@ -53,6 +53,9 @@ CONTENT_FIELDS = ("title", "status", "next", "stage", "waiting_on", "waits_for",
 TASK_LISTS = ("related", "sessions", "prs", "waits_for", "waits_for_prs")
 LIST_OPS = tuple(f"{op}_{name}" for name in TASK_LISTS for op in ("add", "remove"))
 REPLY_MAX = 4000                # 一条回复最多存多少字
+SCAN_EVERY = 2 * 3600           # 两次模型扫描最少隔这么久
+SCAN_LIMIT = 48_000             # 一次请求里的资料最多这么多字
+SCAN_LEADS = 5                  # 一次最多收几条线索
 REPLY_BATCH = 20                # 一次最多给几条回复，其余下次给：机器人多的 PR 会有上百条
 OVERDUE_AFTER = 6 * 3600        # 卡着这么久（或上次确认过去这么久）就列出来重看，也是超时清单的投递间隔
 PAUSED_EVERY = 24 * 3600        # 搁置的每天过一遍
@@ -96,6 +99,10 @@ CREATE TABLE IF NOT EXISTS replies (url TEXT NOT NULL, id TEXT NOT NULL, author 
   at REAL NOT NULL, text TEXT NOT NULL, link TEXT NOT NULL, PRIMARY KEY (url, id));      -- 链接上读到过的评论
 CREATE TABLE IF NOT EXISTS reply_watch (space_id INTEGER NOT NULL, key TEXT NOT NULL, url TEXT NOT NULL, since REAL NOT NULL,
   PRIMARY KEY (space_id, key, url));      -- 这张卡从什么时候起算这条链接上的回复
+CREATE TABLE IF NOT EXISTS leads (id INTEGER PRIMARY KEY, space_id INTEGER NOT NULL, key TEXT NOT NULL, line TEXT NOT NULL,
+  records TEXT NOT NULL, basis TEXT NOT NULL, at REAL NOT NULL, UNIQUE (space_id, key, records));      -- 扫描给的线索
+CREATE TABLE IF NOT EXISTS scan_usage (day TEXT PRIMARY KEY, calls INTEGER NOT NULL, in_tokens INTEGER NOT NULL,
+  out_tokens INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS pr_last (url TEXT PRIMARY KEY, state TEXT NOT NULL, ci TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS pr_extra (url TEXT PRIMARY KEY, review TEXT NOT NULL, mergeable TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS owners (space_id INTEGER PRIMARY KEY, session TEXT NOT NULL, by TEXT NOT NULL, at REAL NOT NULL);
@@ -179,7 +186,7 @@ def conditions(card) -> str:
 def ordered(lists: dict) -> dict:
     """清单收尾：超时的跨空间一起排（没写理由的在前，再按等得久），去掉空清单。"""
     lists["overdue"].sort(key=lambda e: (bool(e.get("needed_for")), e.get("_since", 0)))
-    for entry in lists["overdue"] + lists.get("replies", []):
+    for entry in lists["overdue"] + lists.get("replies", []) + lists.get("leads", []):
         for private in ("_since", "_at", "_mark"):
             entry.pop(private, None)
     return {kind: entries for kind, entries in lists.items() if entries}
@@ -545,11 +552,15 @@ class Store:
         """一个空间当前的四张清单（不动任何记录）。cleared 和 dead 只列还没告诉过负责人的。"""
         now, name = self.now(), space["name"]
         told = {(r["kind"], r["key"], r["mark"]) for r in db.execute("SELECT kind,key,mark FROM told WHERE space_id=?", (space_id,))}
-        out = {"replies": [], "overdue": [], "paused": [], "cleared": [], "dead": []}
+        out = {"leads": [], "replies": [], "overdue": [], "paused": [], "cleared": [], "dead": []}
         for card in space["cards"]:
             if card["state"] == "done":
                 continue
             base = {"space": name, "key": card["key"], "title": card["title"]}
+            if self._blocked(card):
+                for row in db.execute("SELECT * FROM leads WHERE space_id=? AND key=? ORDER BY id", (space_id, card["key"])):
+                    if ("lead", card["key"], str(row["id"])) not in told:
+                        out["leads"].append({**base, "lead": row["line"], "based_on": json.loads(row["basis"]), "_mark": str(row["id"])})
             listed_here = set()
             for url in sorted(reply_links(card)) if card["state"] != "paused" else ():
                 for row in db.execute("SELECT r.* FROM replies r JOIN reply_watch w ON w.url=r.url AND r.at>=w.since"
@@ -579,7 +590,7 @@ class Store:
 
     def _deliver(self, db, spaces, scope, session):
         """投递给负责空间的会话（没人认领时是任何 agent）：解开和关掉的立刻给一次，超时的最多 6 小时一批，搁置的一天一批。"""
-        now, out = self.now(), {"replies": [], "overdue": [], "paused": [], "cleared": [], "dead": []}
+        now, out = self.now(), {"leads": [], "replies": [], "overdue": [], "paused": [], "cleared": [], "dead": []}
 
         def told(space_id, kind, key="", mark=""):
             db.execute("INSERT OR REPLACE INTO told VALUES(?,?,?,?,?)", (space_id, kind, key, mark, now))
@@ -601,6 +612,9 @@ class Store:
                     db.execute("DELETE FROM told WHERE space_id=? AND kind=? AND key=? AND mark=?", (ident, row["kind"], row["key"], row["mark"]))
             lists = self._review(db, ident, space)
             out["replies"] += [{**entry, "_space": ident} for entry in lists["replies"]]
+            for entry in lists["leads"]:
+                told(ident, "lead", entry["key"], entry["_mark"])
+                out["leads"].append(entry)
             for entry in lists["cleared"]:
                 told(ident, "cleared", entry["key"], conditions(cards[entry["key"]]))
                 out["cleared"].append(entry)
@@ -983,8 +997,10 @@ class Store:
 
     # ---- 旁路摘要：只是线索，不参与任何判断和排序 ----
 
-    def settings(self, by, digest_enabled=None, digest_interval=None):
+    def settings(self, by, digest_enabled=None, digest_interval=None, scan_enabled=None):
         by = text_of(by, "by", True)
+        if scan_enabled is not None and not isinstance(scan_enabled, bool):
+            raise ValueError("scan_enabled 要是 true 或 false")
         _, low, high = DIGEST_INTERVAL
         if digest_enabled is not None and not isinstance(digest_enabled, bool):
             raise ValueError("digest_enabled 要是 true 或 false")
@@ -996,7 +1012,12 @@ class Store:
                 if value is not None and value != before[field]:
                     self._set(db, f"digest_{field}", int(value))
                     self._log(db, by, None, "", "settings", "digest", field, int(before[field]), int(value))
-            return {"digest": self._digest_status(db)}
+            if scan_enabled is not None and scan_enabled != self._scan_on(db):      # 和摘要的开关互不相干
+                self._set(db, "scan_enabled", int(scan_enabled))
+                self._log(db, by, None, "", "scan", "scan", "enabled", int(not scan_enabled), int(scan_enabled))      # 单独一类：旧版不会认成摘要开关
+                if scan_enabled:        # 从打开这一刻的变化看起，关着那段不补发
+                    self._scan_skip(db)
+            return {"digest": self._digest_status(db), "scan": self._scan_status(db)}
 
     def digest_plan(self):
         """给摘要方：开关、间隔，和每个会话上次做到哪。"""
@@ -1037,6 +1058,143 @@ class Store:
                     db.execute("UPDATE digests SET mark=?,summary=?,hint=?,kind=?,at=?,attempted_at=?,failed=0"
                                " WHERE session=?", (*value, now, now, name))
             return {"digest": self._digest_status(db)}
+
+    # ---- 模型扫描：只出线索，不改任何任务 ----
+
+    def _get(self, db, key, default=""):
+        row = db.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+        return row["value"] if row else default
+
+    def _scan_on(self, db) -> bool:
+        return self._get(db, "scan_enabled", "1") == "1"        # 配了扫描器就是开着
+
+    def _scan_status(self, db):
+        """没有扫描器在报到（没配置）返回 None：页面上就没有这个开关。"""
+        if self.now() - float(self._get(db, "scan_reported_at", "0")) > SESSION_TTL:
+            return None
+        usage = db.execute("SELECT calls,in_tokens,out_tokens FROM scan_usage WHERE day=?", (self._today(),)).fetchone() or (0, 0, 0)
+        return {"available": self._get(db, "scan_available") == "1", "enabled": self._scan_on(db),
+                "calls_today": usage[0], "in_tokens_today": usage[1], "out_tokens_today": usage[2],
+                "error": self._get(db, "scan_error")}
+
+    def _scan_skip(self, db):
+        """现有的记录都算看过了。"""
+        self._set(db, "scan_change", db.execute("SELECT COALESCE(MAX(seq),0) FROM changes").fetchone()[0])
+        self._set(db, "scan_reply", db.execute("SELECT COALESCE(MAX(rowid),0) FROM replies").fetchone()[0])
+
+    def _scan_records(self, db):
+        """还没发过的记录，两路各按自己的编号排好：任务内容、待定事项、留言、PR 状态；回复。"""
+        names = {r["id"]: r["name"] for r in db.execute("SELECT id,name FROM spaces")}
+        changes = [(r["at"], "c", r["seq"], {"n": f"c{r['seq']}", "space": names.get(r["space_id"], ""), "task": r["task"],
+                                             "what": f"{r['kind']}.{r['field']}", "value": r["new"]})
+                   for r in db.execute("SELECT * FROM changes WHERE seq>? AND (kind IN ('task','pr') OR"
+                                       " (kind IN ('decision','message') AND field<>'seen')) ORDER BY seq",
+                                       (int(self._get(db, "scan_change", "0")),))]
+        replies = {}
+        for r in db.execute("SELECT r.rowid AS n,r.*,w.space_id,w.key FROM replies r JOIN reply_watch w ON w.url=r.url AND r.at>=w.since"
+                            " WHERE r.rowid>? ORDER BY r.rowid", (int(self._get(db, "scan_reply", "0")),)):
+            one = replies.setdefault(r["n"], (r["at"], "r", r["n"], {"n": f"r{r['n']}", "tasks": [], "author": r["author"],
+                                                                     "link": r["link"], "text": r["text"]}))
+            one[3]["tasks"].append(f"{names.get(r['space_id'], '')}/{r['key']}")
+        return changes, list(replies.values())
+
+    def _scan_request(self, db, blocked, changes, replies):
+        """在总长度以内拼一次请求：卡着的任务全列；记录从老到新整条放，放不下的下次；单条就超长的才截。"""
+        size = lambda value: len(json.dumps(value, ensure_ascii=False))
+        tasks, titles, ids, now = [], {}, {}, self.now()
+        for number, (ident, space, card) in enumerate(blocked, 1):
+            since = card["wait_since"]
+            waits = [f"「{title}」" for title in open_waits(card)] + unmet(card) + [card["waiting_on"].strip() or waiting_stage(card["stage"])]
+            tasks.append({"id": f"t{number}", "space": space, "key": card["key"], "title": clip(card["title"], 100),
+                          "waits": clip("、".join(w for w in waits if w), 200),
+                          **({"needed_for": clip(card["needed_for"], 100)} if card["needed_for"] else {}),
+                          **({"days": int((now - since) / 86400)} if since else {})})
+            ids[f"t{number}"] = [ident, card["key"]]
+            for url in unmet(card):
+                title = self._pr(db, url).get("title")
+                if title:
+                    titles[url] = clip(title, 150)
+        used, records, sent, upto = size(tasks) + size(titles), [], {}, {}
+        while changes or replies:
+            stream = changes if not replies or (changes and changes[0][0] <= replies[0][0]) else replies
+            _, kind, number, record = stream[0]
+            if used + size(record) > SCAN_LIMIT:
+                if records:
+                    break
+                field = "value" if kind == "c" else "text"
+                record = {**record, field: record[field][:max(SCAN_LIMIT - used, 2000)] + "…"}
+            stream.pop(0)
+            used += size(record)
+            records.append(record)
+            upto[kind] = number
+            sent[record["n"]] = ({"n": record["n"], "task": record["task"], "what": record["what"], "value": clip(record["value"], 100)}
+                                 if kind == "c" else {"n": record["n"], "author": record["author"], "link": record["link"]})
+        return {"tasks": tasks, "pr_titles": titles, "records": records}, {"tasks": ids, "records": sent, "upto": upto}
+
+    def scan_begin(self, by, available):
+        """扫描器来问现在要不要调模型。要调就在这里先记下时间再给资料：调用失败、重启都不会多调。"""
+        text_of(by, "by", True)
+        if not isinstance(available, bool):
+            raise ValueError("available 要是 true 或 false")
+        now = self.now()
+        with self._db() as db:
+            self._set(db, "scan_available", int(available))
+            self._set(db, "scan_reported_at", now)
+            if not self._get(db, "scan_change"):        # 第一次见到扫描器：从现在看起
+                self._scan_skip(db)
+            nothing = {"request": None}
+            if not (available and self._scan_on(db)) or now - float(self._get(db, "scan_attempted_at", "0")) < SCAN_EVERY:
+                return nothing
+            blocked = [(ident, space["name"], card) for ident, space in self._board(db)[0].items()
+                       for card in space["cards"] if self._blocked(card)]
+            if not blocked:
+                self._scan_skip(db)     # 没有卡住的：这些变化解不开任何东西，不攒着
+                return nothing
+            changes, replies = self._scan_records(db)
+            if not (changes or replies):
+                return nothing
+            request, sent = self._scan_request(db, blocked, changes, replies)
+            self._set(db, "scan_attempted_at", now)
+            self._set(db, "scan_sent", json.dumps(sent, ensure_ascii=False))
+            return {"request": request}
+
+    def report_scan(self, by, leads=None, usage=None, error="", answered=True):
+        """一次调用的结果。answered：模型答了（答得能不能用另说），发过去的记录就算看过了。"""
+        text_of(by, "by", True)
+        error = text_of(error, "error")
+        with self._db() as db:
+            sent = json.loads(self._get(db, "scan_sent") or "null")
+            if not sent:        # 没要过，或已经交过了
+                return {"added": 0}
+            self._set(db, "scan_sent", "")
+            usage = usage if isinstance(usage, dict) else {}
+            db.execute("INSERT INTO scan_usage VALUES(?,1,?,?) ON CONFLICT(day) DO UPDATE SET calls=calls+1,"
+                       "in_tokens=in_tokens+excluded.in_tokens,out_tokens=out_tokens+excluded.out_tokens",
+                       (self._today(), int(usage.get("in") or 0), int(usage.get("out") or 0)))
+            self._set(db, "scan_error", error)
+            if answered:
+                for kind, key in (("c", "scan_change"), ("r", "scan_reply")):
+                    if kind in sent["upto"]:
+                        self._set(db, key, sent["upto"][kind])
+            cards = {(ident, c["key"]): c for ident, s in self._board(db)[0].items() for c in s["cards"]}
+            added = 0
+            for lead in (leads if isinstance(leads, list) else [])[:SCAN_LEADS]:
+                if not isinstance(lead, dict):
+                    continue
+                task, line, records = lead.get("task"), lead.get("line"), lead.get("records")
+                if not (isinstance(task, str) and task in sent["tasks"] and isinstance(line, str) and line.strip()
+                        and isinstance(records, list) and records
+                        and all(isinstance(n, str) and n in sent["records"] for n in records)):
+                    continue
+                ident, key = sent["tasks"][task]
+                card = cards.get((ident, key))
+                if not card or not self._blocked(card):
+                    continue
+                numbers = sorted(set(records))
+                added += db.execute("INSERT OR IGNORE INTO leads(space_id,key,line,records,basis,at) VALUES(?,?,?,?,?,?)", (
+                    ident, key, clip(line, 200), json.dumps(numbers),
+                    json.dumps([sent["records"][n] for n in numbers], ensure_ascii=False), self.now())).rowcount
+            return {"added": added}
 
     def _set(self, db, key, value):
         db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", (key, str(value)))
@@ -1689,7 +1847,8 @@ class Store:
                     "unreadable": len({f["name"] for f in facts if f["state"] == "unreadable"}),
                 })
             out.sort(key=lambda s: (not s["pending"], not s["mismatches"], -(s["changed_at"] or 0)))
-            return {"lang": self.lang, "spaces": out, "unassigned": homeless, "digest": self._digest_status(db), "user": self.user,
+            return {"lang": self.lang, "spaces": out, "unassigned": homeless, "digest": self._digest_status(db),
+                    "scan": self._scan_status(db), "user": self.user,
                     "cursor": self._cursor(db), "now": self.now()}
 
     def space(self, name):
@@ -1742,7 +1901,8 @@ class Store:
                             for ident, s in spaces.items() if only is None or ident == only
                             for c in s["cards"] if c["cleared"] and c["state"] != "paused"]
             lists = [self._review(db, ident, s) for ident, s in spaces.items() if only is None or ident == only]
-            merged = {kind: [e for one in lists for e in one[kind]] for kind in ("replies", "overdue", "paused", "cleared", "dead")}
+            merged = {kind: [e for one in lists for e in one[kind]]
+                      for kind in ("leads", "replies", "overdue", "paused", "cleared", "dead")}
             merged["replies"] = batch(merged["replies"])
             out["review"] = ordered(merged)
             for entry in out["review"].get("replies", []):      # 看现状只给开头，全文在取件时给

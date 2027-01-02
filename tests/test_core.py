@@ -3200,6 +3200,141 @@ class Replies(Base):
                 self.store.report_replies("github", bad)
 
 
+class Scan(Base):
+    """什么时候问模型、给什么、收什么，都在核心。"""
+    PR = "https://github.com/u/r/pull/1"
+    HOUR = 3600
+
+    def setUp(self):
+        super().setUp()
+        self.clock = Clock()
+        self.store = Store(self.db, self.clock)
+        self.store.update("p", "甲", intro="一摊事", tasks=[{"key": "a", "title": "等回信", "waiting_on": "法务回信"},
+                                                         {"key": "b", "title": "另一件"}])
+        self.assertIsNone(self.begin())      # 第一次见到扫描器：从现在看起
+
+    def put(self, key, **fields):
+        self.store.update("p", "甲", tasks=[{"key": key, **fields}])
+
+    def begin(self, available=True, hours=0):
+        self.clock.t += hours * self.HOUR
+        return self.store.scan_begin("scan", available)["request"]
+
+    def done(self, *leads, **more):
+        return self.store.report_scan("scan", list(leads), **more)["added"]
+
+    def values(self, request):
+        return [r.get("value") or r.get("text") for r in request["records"]]
+
+    def shown(self):
+        return self.store.brief()["review"].get("leads", [])
+
+    def test_no_call_without_something_blocked_and_something_new(self):
+        self.assertIsNone(self.begin(hours=3))      # 打开以后什么都没变
+        self.put("b", status="做了一步")
+        self.assertIsNone(self.begin(available=False))
+        self.store.settings("user", scan_enabled=False)
+        self.assertIsNone(self.begin())
+        self.store.settings("user", scan_enabled=True)
+        self.assertIsNone(self.begin())             # 关着那段的不补发
+        self.put("a", waiting_on="")
+        self.put("b", status="又一步")
+        self.assertIsNone(self.begin())             # 没有卡住的
+        self.put("a", waiting_on="法务回信", status="重新等")
+        self.assertEqual(self.values(self.begin()), ["重新等", "法务回信"])      # 没卡着时的变化不攒着
+
+    def test_at_most_every_two_hours_across_restarts_and_failures(self):
+        self.put("b", status="一")
+        first = self.begin()
+        self.assertEqual(self.values(first), ["一"])
+        self.assertEqual([(t["id"], t["key"], t["waits"]) for t in first["tasks"]], [("t1", "a", "法务回信")])
+        self.store = Store(self.db, self.clock)      # 重启
+        self.assertIsNone(self.begin(hours=1.9))
+        self.done(error="模型接口 502", answered=False)
+        self.assertIsNone(self.begin())
+        self.put("b", status="二")
+        self.assertEqual(self.values(self.begin(hours=0.2)), ["一", "二"])      # 没答上的下次再给
+        self.done(error="模型没给 JSON", usage={"in": 9, "out": 1}, answered=True)
+        self.assertIsNone(self.begin(hours=3))      # 答过的不再给
+        status = self.store.spaces()["scan"]
+        self.assertEqual((status["calls_today"], status["in_tokens_today"], status["error"]), (2, 9, "模型没给 JSON"))
+
+    def test_records_are_content_only_and_replies_from_outside(self):
+        self.put("a", waits_for_prs=[self.PR])
+        self.begin(hours=3)
+        self.done()
+        self.store.report_prs("github", [{"url": self.PR, "state": "open", "title": "PR 的标题"}])
+        self.store.report_prs("github", [{"url": self.PR, "state": "open", "ci": "failed", "title": "PR 的标题"}])
+        self.store.report_replies("github", [{"url": self.PR, "comments": [
+            {"id": "1", "author": "someone", "at": self.clock.t, "text": "可以了", "link": self.PR + "#1"}]}])
+        self.clock.t += 1
+        self.store.claim("boss", "boss", "甲")
+        self.put("b", title="另一件")      # 值没变：只记“确认过”
+        self.store.recheck("p", "甲", ["a"])
+        self.store.message("user", "甲", "先看这个", task="a")
+        self.store.inbox("boss", session="boss")      # 记“已看到”
+        request = self.begin(hours=3)
+        self.assertEqual([r.get("what") or "reply" for r in request["records"]], ["pr.state", "reply", "message.written"])
+        self.assertEqual(request["records"][1]["tasks"], ["甲/a"])
+        self.assertEqual(request["pr_titles"], {self.PR: "PR 的标题"})
+
+    def test_leads_are_checked_and_told_once(self):
+        self.put("b", status="回信到了")
+        request = self.begin()
+        number = request["records"][0]["n"]
+        good = {"task": "t1", "line": "法务好像回了", "records": [number], "extra": "丢掉"}
+        self.assertEqual(self.done({"task": "t9", "line": "没这个任务", "records": [number]},
+                                   {"task": "t1", "line": "没发过的记录", "records": ["c999"]},
+                                   {"task": "t1", "line": "没依据", "records": []},
+                                   {"task": ["t1"], "line": "乱的", "records": [number]}, good), 1)
+        self.assertEqual(self.done(good), 0)      # 一次请求只收一次
+        self.assertEqual(self.shown(), [{"space": "甲", "key": "a", "title": "等回信", "lead": "法务好像回了",
+                                         "based_on": [{"n": number, "task": "b", "what": "task.status", "value": "回信到了"}]}])
+        before = self.store.task("甲", "a")
+        take = lambda: self.store.inbox("boss", session="boss", review=True).get("review", {}).get("leads", [])
+        self.assertEqual([e["lead"] for e in take()], ["法务好像回了"])
+        self.assertEqual((take(), self.shown()), ([], []))
+        self.assertEqual(self.store.task("甲", "a"), before)      # 线索不改任务、不加待定事项
+        self.assertEqual(self.store.brief()["decisions"], [])
+
+    def test_same_task_and_records_never_twice_and_unblocked_is_dropped(self):
+        self.put("b", status="一")
+        number = self.begin()["records"][0]["n"]
+        lead = {"task": "t1", "line": "看看", "records": [number]}
+        self.assertEqual(self.done(lead, dict(lead, line="换个说法")), 1)
+        self.put("b", status="二")
+        number = self.begin(hours=3)["records"][0]["n"]
+        self.put("a", waiting_on="")      # 模型还没答，它已经不等了
+        self.assertEqual(self.done({"task": "t1", "line": "晚了", "records": [number]}), 0)
+
+    def test_records_go_whole_and_the_rest_next_time(self):
+        for n in range(30):
+            self.put("b", status=f"{n}" + "长" * 3000)
+        seen = []
+        while request := self.begin(hours=2):
+            self.assertLessEqual(len(json.dumps(request, ensure_ascii=False)), 49_000)
+            seen += [r["value"] for r in request["records"]]
+            self.done()
+        self.assertEqual([v[:2].rstrip("长") for v in seen], [str(n) for n in range(30)])
+        self.assertTrue(all(len(v) > 3000 for v in seen))
+        self.put("b", status="超" * 90_000)
+        value = self.begin(hours=2)["records"][0]["value"]
+        self.assertLess(len(value), 48_100)
+        self.assertTrue(value.endswith("…"))
+
+    def test_the_two_switches_are_separate_and_the_scan_one_exists_only_when_configured(self):
+        status = self.store.spaces()
+        self.assertEqual((status["scan"]["enabled"], status["digest"]["enabled"]), (True, False))
+        self.store.settings("user", scan_enabled=False)
+        self.store.settings("user", scan_enabled=True)
+        self.assertFalse(self.store.spaces()["digest"]["enabled"])
+        self.assertEqual([c["text"] for c in self.store.changes(0)["changes"] if c["kind"] == "scan"], ["Model scan turned off", "Model scan turned on"])
+        self.clock.t += 301
+        self.assertIsNone(self.store.spaces()["scan"])      # 扫描器没在报到：页面上没有开关
+        with self.assertRaisesRegex(ValueError, "scan_enabled"):
+            self.store.settings("user", scan_enabled="yes")
+
+
 class Graph(Base):
     """依赖视图的分层：由核心算，页面只画。"""
     def setUp(self):

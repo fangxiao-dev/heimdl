@@ -289,6 +289,7 @@ a.chip:hover{background:var(--teal-soft)}
 @media(max-width:700px){.setp{right:12px}}
 .sw{display:flex;align-items:center;gap:10px;font-size:14px;font-weight:600;min-height:32px}
 .sw input{width:22px;height:22px;accent-color:var(--teal)}
+.sw.next{border-top:1px solid var(--pop-line);padding-top:12px}
 .seg{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;padding:3px;border-radius:var(--r2);background:var(--chip)}
 .seg button{padding:7px 2px;border-radius:6px;color:var(--ink2);font-size:12.5px;white-space:nowrap}
 .seg button[aria-pressed=true]{background:var(--card);color:var(--ink);font-weight:700;box-shadow:0 1px 3px rgba(0,0,0,.18)}

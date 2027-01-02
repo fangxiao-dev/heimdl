@@ -142,6 +142,8 @@ def say(db, row, owner: str, t) -> str:
         return t("change.sessionAsking" if question else "change.session", name=ref, state=t("wses." + state) if state in SESSION else state, question=clip(question))
     if kind == "pr":
         return pr_say(db, row, t)
+    if kind == "scan":
+        return t("change.scanOn" if new == "1" else "change.scanOff")
     if kind == "settings":
         if field == "enabled":
             return t("change.digestOn" if new == "1" else "change.digestOff")

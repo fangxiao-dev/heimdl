@@ -1,6 +1,6 @@
 # Waits that clear themselves
 
-Status: design approved. Steps 0 to 2 merged, step 3 in review.
+Status: design approved. Steps 0 to 3 merged, step 4 in review.
 
 Decisions proposed here: [ADR 0007](../../adr/0007-checked-waits-are-fields.md), [ADR 0008](../../adr/0008-reminders-are-pulled-by-the-proxy.md).
 

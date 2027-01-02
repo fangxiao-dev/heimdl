@@ -28,6 +28,7 @@ POSTS = {"/api/update": "update", "/api/ask": "ask", "/api/answer": "answer", "/
          "/api/inbox": "inbox", "/api/done": "done", "/api/claim": "claim", "/api/release": "release",
          "/api/heartbeat": "heartbeat", "/api/recheck": "recheck",
          "/api/facts/sessions": "report_sessions", "/api/facts/prs": "report_prs", "/api/facts/replies": "report_replies",
+         "/api/scan": "scan_begin", "/api/facts/scan": "report_scan",
          "/api/facts/digest": "report_digest", "/api/settings": "settings"}
 
 
