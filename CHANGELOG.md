@@ -21,3 +21,4 @@ Notable changes for people who use Heimdl. Nothing has been released yet.
 - The page is in English, or in Chinese with `--lang zh`. English is the default; a database written under either opens under both.
 - The `claude_code` adapter can also read sessions of the Claude desktop app (`"desktop": true`, off without it). With the session digest on, their recent messages are sent to the model provider too.
 - A desktop session whose subagents are still working shows as running, not ended.
+- The dependency view shows the cards of active tasks that have no links; only planned and paused ones stay folded.

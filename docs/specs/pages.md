@@ -27,7 +27,7 @@ Ordinary updates never change the order of rows.
 
 ## Space: dependency view
 
-Columns are computed from what each unfinished task waits for: `waits_for`, or the waits read from its text. In the first column, tasks that can move now are kept apart from those blocked by something outside the board, paused ones and ones that wait on each other. Tasks with no links are listed separately. Hovering or selecting a task highlights everything before and after it. Tasks behind a paused one are marked.
+Columns are computed from what each unfinished task waits for: `waits_for`, or the waits read from its text. In the first column, tasks that can move now are kept apart from those blocked by something outside the board, paused ones and ones that wait on each other. Tasks with no links are listed below the graph. Those still active, in whatever shown state, and those the user has to act on have their cards out under a heading with their count. The rest, planned and paused, fold into one line, closed by default, which counts and names only them. Hovering or selecting a task highlights everything before and after it. Tasks behind a paused one are marked.
 
 A graph wider than the page scrolls sideways. A faint fade marks an edge with more behind it, and a line above the graph says how many steps there are and which way to scroll; neither appears when the graph fits.
 
