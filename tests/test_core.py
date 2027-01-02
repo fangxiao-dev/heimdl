@@ -3628,6 +3628,37 @@ class Tidy(Base):
         self.assertEqual((self.store.spaces()["archived"], sorted(self.keys())), ([], ["a", "b"]))
 
 
+class Activity(Base):
+    """图标看的 activity：只有绑着的会话确实在跑才算在跑。"""
+
+    def setUp(self):
+        super().setUp()
+        self.store = Store(self.db)
+
+    def test_what_each_card_and_space_says_about_who_is_working(self):
+        self.store.update("p", "甲", intro="事", tasks=[
+            {"key": k, "title": k, "stage": "审阅中", "sessions": [k]} for k in ("run", "gone", "blind")]
+            + [{"key": "none", "title": "none"}, {"key": "wait", "title": "wait", "waiting_on": "上游"},
+               {"key": "later", "title": "later", "state": "planned"}])
+
+        def report(**states):
+            self.store.report_sessions("host", [{"name": k, "state": v} for k, v in states.items()])
+            cards = {t["key"]: t["activity"] for t in self.store.space("甲")["tasks"]}
+            return cards, self.store.spaces()["spaces"][0]["activity"]
+
+        cards, space = report(run="running", gone="done", blind="unreadable")
+        self.assertEqual(cards, {"run": "running", "gone": "stalled", "blind": "open", "none": "open",
+                                 "wait": "waiting", "later": "planned"})
+        self.assertEqual(space, "running")
+        self.assertEqual(report(run="done", blind="unreadable")[1], "open")     # 说不清的盖过确定停了的
+        self.store.update("p", "甲", tasks=[{"key": k, "state": "done"} for k in ("blind", "none")])
+        self.assertEqual(report()[1], "stalled")
+        self.store.update("p", "甲", tasks=[{"key": k, "state": "done"} for k in ("run", "gone")])
+        self.assertEqual(report()[1], "waiting")
+        self.store.update("p", "甲", tasks=[{"key": "wait", "state": "done"}])
+        self.assertEqual(report()[1], "")
+
+
 class Graph(Base):
     """依赖视图的分层：由核心算，页面只画。"""
     def setUp(self):

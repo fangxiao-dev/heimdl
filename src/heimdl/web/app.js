@@ -13,7 +13,9 @@ const named = (prefix) => new Proxy({}, { get: (_, key) => TX[prefix + '.' + Str
 const STATE_TEXT = named('state');
 const CI_MARK = { passed: ['check', 'ok'], failed: ['x', 'bad'], pending: ['ciRun', ''], incomplete: ['ciSkip', ''] };
 const DS_TEXT = named('ds');
-const DS_ICON = { running: 'doing', waiting: 'idle', stalled: 'stalled', planned: 'planned', paused: 'paused', done: 'done' };
+/* activity（核心给的）→ 图标。running：绑着的会话确实在跑；open：进行中但说不清有没有人在跑 */
+const DS_ICON = { running: 'doing', open: 'open', waiting: 'wait', stalled: 'stalled', planned: 'planned', paused: 'paused', done: 'done' };
+const SES_ICON = { running: 'doing', waiting: 'wait', done: 'stalled', failed: 'bad', unreadable: 'open' };      // 会话行用同一套形状
 const SES_TEXT = named('ses');
 const PR_TEXT = named('pr');
 /* CI 的值（适配层给的）：none 不显示；没跑成不标红；不认得的不显示，不露英文 */
@@ -406,7 +408,7 @@ function sessRow(f) {
   const name = focusKey(linkOr(f.name, f.link), 'ses:' + f.name);
   const kind = f.waiting && f.state !== 'failed' && f.state !== 'done' ? 'waiting' : f.state;
   const state = sessText(f);
-  return h('div', { class: 'lr' }, sdot(kind),
+  return h('div', { class: 'lr' }, stIcon(SES_ICON[kind] || 'open', ''),
     h('span', { class: 'l' }, name, state && ' · ' + state, f.doing && tx('ui.doing') + f.doing.map((t) => tx('ui.quoted', { text: t })).join(tx('ui.list')), f.reply && h('span', { class: 'reply' + (f.reply === tx('core.replyLost') ? ' warn' : '') }, f.reply)));
 }
 /* 一个会话一块：抽屉里和标题旁的小标志里都是它。mine：没主的会话，右上角带“…” */
@@ -609,7 +611,8 @@ function spaceCard(sp) {
     sp.mismatches ? h('span', { class: 'bad' }, tx('ui.needLook', { n: sp.mismatches })) : null,
     sp.overdue ? h('span', { class: 'warn' }, tx('ui.notSeen', { n: sp.overdue })) : null,
     sp.unreadable ? unreadFlag(sp) : null]);
-  return cardNode({ cls: p ? ' needbar' : '', data: { 'data-space': sp.name }, kind: p ? 'need' : sp.running ? 'doing' : 'idle', label: p ? tx('ui.yourCall') : '',
+  return cardNode({ cls: p ? ' needbar' : '', data: { 'data-space': sp.name }, kind: p ? 'need' : DS_ICON[sp.activity] || 'planned',
+    label: p ? tx('ui.yourCall') : sp.activity ? undefined : tx('ui.nothingActive'),
     title: [sp.name, infoBtn(sp)], tag: fresh && h('span', { class: 'tag' }, tx('ui.updated')),
     menu: menuBtn('space:' + sp.name, sp.name, () => [archiveItem(sp.name, '', sp.name, sp.pending_count)]),
     sub: sp.summary && h('p', { class: 'sub clamp3' }, sp.summary),
@@ -622,7 +625,7 @@ function sessionCard(f) {
   const mins = Math.max(1, Math.round((nowSec() - f.since) / 60)), lost = lostFact(f);
   const state = f.waiting ? tx('ui.waitingYou', { t: mins < 60 ? tx('ui.minutes', { n: mins }) : tx('ui.hours', { n: Math.floor(mins / 60) }) }) : sessText(f);
   return cardNode({ cls: f.waiting ? ' needbar' : '', data: { 'data-session': f.name },
-    kind: lost || f.state === 'unreadable' ? 'bad' : f.waiting ? 'need' : f.state === 'running' ? 'doing' : 'idle', label: state,
+    kind: lost || f.state === 'unreadable' || f.state === 'failed' ? 'bad' : f.waiting ? 'need' : f.state === 'running' ? 'doing' : 'stalled', label: state,
     title: linkOr(f.name, f.link), menu: sessionMenu(f), sub: h('p', { class: 'sub' }, tx('ui.unfiledShort') + ' · ' + state),
     bar: f.question && h('div', { class: 'ask' }, h('span', { class: 'q' }, f.question)),
     lines: [lost && h('p', { class: 'sub warnt' }, f.reply), sessDigest(f)] });
@@ -710,7 +713,7 @@ function unreadFlag(sp) {
   const text = tx('ui.sessionsUnreadable', { n: sp.unreadable }), b = h('button', { class: 'flag', type: 'button', 'aria-label': text, 'aria-expanded': 'false', 'aria-controls': 'intro-pop' }, icon('warn'));
   return popWire(b, text);
 }
-const dsKind = (t) => DS_ICON[t.display_state] || (t.state === 'done' ? 'done' : t.state === 'planned' ? 'planned' : t.state === 'paused' ? 'paused' : 'idle');
+const dsKind = (t) => DS_ICON[t.activity || t.display_state] || (t.state === 'done' ? 'done' : t.state === 'planned' ? 'planned' : t.state === 'paused' ? 'paused' : 'open');
 /* 会话正常时什么都不说。答复没送到要摆出来，读不到和失败只进小标志 */
 const lostFact = (f) => f.reply === tx('core.replyLost');
 /* 标题旁的小蓝点：上次打开之后变过 */
@@ -774,7 +777,8 @@ function rowState(t, shared) {
   return { card, lost, late, full: !!((t.decisions || []).length || card.length || lost.length || late.length || shared.some(isLoud)) };
 }
 const sharedOf = (sp, key) => (sp.session_mismatches || []).filter((m) => (m.tasks || []).some((x) => x.key === key));
-function taskRow(t, spaceName, shared) {
+/* now：行里直接带现状（依赖视图下面那张紧凑列表），浮层里就不再重复 */
+function taskRow(t, spaceName, shared, now) {
   const done = t.state === 'done', decs = t.decisions || [], st = rowState(t, shared), notes = quietNotes(t, shared);
   const key = tkey(spaceName, t.key), open = () => go({ space: spaceName, task: t.key });
   const w = !done && !decs.length && whoText(t), who = !done && whoNode(t, spaceName);
@@ -785,13 +789,13 @@ function taskRow(t, spaceName, shared) {
   const next = !decs.length && !done && t.next && h('span', { class: 'nx' }, h('i', { 'aria-hidden': 'true' }, '→ '), sr(tx('ui.next')), t.next);
   const prs = (t.prs || []).map((u) => { const a = linkOr('PR ' + prNum(u), u, 'chip'); a.setAttribute('data-focus', 'pr:' + t.key + ':' + u); return a; });
   /* 收起的行把这些放进浮层；摊开的行照旧摆着，浮层里只有小标志那几句 */
-  const inside = st.full ? notes : [status && h('p', null, status), next && h('p', null, next), w && h('p', { class: 'tipw' }, sr(tx('ui.waitsOn')), w),
+  const inside = st.full ? notes : [!now && status && h('p', null, status), next && h('p', null, next), w && h('p', { class: 'tipw' }, sr(tx('ui.waitsOn')), w),
     prs.length > 0 && h('div', { class: 'chips' }, prs), ...notes].filter(Boolean);      // 浮层里照旧列全部链接
   const row = h('div', { class: 'tr' + (done ? ' closed' : '') + (st.full ? '' : ' slim'), 'data-task': t.key });
   const flag = notes.length > 0 && flagBtn(key, tx('ui.sessionsOf', { title: t.title }), 'flag:' + t.key);
   const more = !st.full && inside.length > 0 && h('button', { class: 'peek', type: 'button', 'aria-label': tx('ui.expand', { title: t.title }), 'aria-expanded': String(mem.peek.has(key)),
     'data-focus': 'peek:' + t.key, onclick: () => peekToggle(key) }, h('span', { class: 'chev', 'aria-hidden': 'true' }));
-  row.append(h('div', { class: 'th' }, st.full || kind !== 'idle' || !w ? stIcon(kind, undefined, !st.full) : stIcon('wait', w, true),
+  row.append(h('div', { class: 'th' }, kind === 'wait' && w && !st.full ? stIcon('wait', w, true) : stIcon(kind, undefined, !st.full),
     h('div', { class: 'tm' }, h('h3', null, h('button', { class: 'tt', type: 'button', 'data-focus': 'row:' + t.key, onclick: open }, t.title)),
       !done && isNew(key, t.seq) && newDot(),
       prBadge(t, true),
@@ -801,6 +805,7 @@ function taskRow(t, spaceName, shared) {
       stageText && h('span', { class: 'ts' }, sr(tx('ui.stage')), stageText)),
     more,
     menuBtn('task:' + spaceName + '/' + t.key, t.title, () => [archiveItem(spaceName, t.key, t.title, decs.filter((d) => d.status === 'open').length)])));
+  if (now && !st.full && t.status) row.append(h('p', { class: 't2 now clamp2' }, sr(tx('ui.now')), t.status));
   const box = inside.length > 0 && tipNode(key, tx(st.full ? 'ui.sessionsOf' : 'ui.statusOf', { title: t.title }), inside);
   if (box) {
     row.append(box);
@@ -817,7 +822,7 @@ function taskRow(t, spaceName, shared) {
 }
 /* 只比行里看得见的东西：会话心跳每半分钟变一次读取时间，不能因此把正在打字的框换掉 */
 function rowSig(t, spaceName, shared) {
-  return JSON.stringify([t.title, t.state, t.display_state, t.status, t.stage, t.next, waitText(t), t.waits_for, t.prs, prSig(t), t.waits, t.pr_waits, t.cleared, t.ready, t.passed, t.blocks, t.decisions, t.mismatches, shared.map((m) => [m.text, isLoud(m)]),
+  return JSON.stringify([t.title, t.state, t.display_state, t.activity, t.status, t.stage, t.next, waitText(t), t.waits_for, t.prs, prSig(t), t.waits, t.pr_waits, t.cleared, t.ready, t.passed, t.blocks, t.decisions, t.mismatches, shared.map((m) => [m.text, isLoud(m)]),
     t.facts.map((f) => (lostFact(f) || f.state === 'unreadable' || f.state === 'failed') && [f.name, f.link, sessText(f), f.reply, lostFact(f) && fmtTime(f.read_at)]),
     (t.messages || []).filter((m) => m.unseen_overdue).map((m) => [m.id, m.text, mem.copied[m.id] ? 1 : 0]), mem.peek.has(tkey(spaceName, t.key)),
     isNew(tkey(spaceName, t.key), t.seq), recentOf(t, spaceName), mem.echoOpen.has(spaceName + '/' + t.key), decSig(t.decisions)]);
@@ -887,27 +892,30 @@ function depNode(t, space, shared, G) {
   const before = G.edges.filter(([, c]) => c === t.key).map(([p]) => p), titles = new Map(S.space[space].tasks.map((x) => [x.key, x.title]));
   const name = (p) => h('button', { class: 'who', type: 'button', 'data-focus': 'who:' + t.key + ':' + p, onclick: () => go({ space, task: p }) }, titles.get(p));
   const more = [waitResult(t), linkWaits(t, true), outside(t)].filter(Boolean);      // 板外的事画不出线，不能跟着任务名一起被截掉
-  let side;
-  if (!before.length) side = whoNode(t, space) || (t.stage || '').trim() || waitLabel(t);
+  const now = (t.status || '').trim();
+  let side;       // 有现状就不再写短进度；在等的照旧写“等 X”
+  if (!before.length) side = whoNode(t, space) || (t.display_state === 'waiting' && waitLabel(t)) || (!now && ((t.stage || '').trim() || waitLabel(t)));
   else if (!WIDE.matches) side = h('span', null, tx('ui.waitingPrefix'), before.map((p, i) => [i > 0 && tx('ui.list'), name(p)]), more.map((x) => h('span', { class: 'ext' }, tx('ui.comma') + x)));
   const short = before.length && WIDE.matches ? [      // 有连线时只占一行；全部名字在任务详情里
     h('div', { class: 'nr one', title: tx('ui.waitingFor', { what: before.map((p) => titles.get(p)).join(tx('ui.list')) }) }, h('span', null, tx('ui.waitingPrefix').trim()), name(before[0]),
       before.length > 1 && h('span', { class: 'gap' }, tx('ui.ellipsis')), before.length > 1 && h('button', { class: 'who n', type: 'button', 'data-focus': 'more:' + t.key, 'aria-label': tx('ui.seeAllWaits', { n: before.length, title: t.title }), onclick: () => go({ space, task: t.key }) }, tx('ui.moreWaits', { n: before.length, more: before.length - 1 }))),
     more.length > 0 && h('div', { class: 'nr ext' }, more.map((x, i) => [i > 0 && tx('ui.comma'), x]))] : null;
   return h('div', { class: 'node' + (held || t.state === 'paused' ? ' held' : ''), 'data-node': t.key, tabindex: '0', role: 'group', 'aria-label': t.title, 'data-focus': 'node:' + t.key },
-    h('div', { class: 'nh' }, stIcon(kind), h('button', { class: 'tt', type: 'button', 'data-focus': 'row:' + t.key, onclick: () => go({ space, task: t.key }) }, t.title),
+    h('div', { class: 'nh' }, stIcon(kind), h('button', { class: 'tt', type: 'button', 'data-focus': 'row:' + t.key, onclick: () => go({ space, task: t.key }) }, h('span', { class: 'clamp2' }, t.title)),
       isNew(tkey(space, t.key), t.seq) && newDot()),
-    h('div', { class: 'nm' }, h('span', { class: 'lk' }), t.group && h('span', { class: 'ntag' }, t.group), prBadge(t, true), blocksNode(t),
+    h('div', { class: 'nm' }, h('span', { class: 'lk' }), t.group && h('span', { class: 'ntag group' }, t.group), prBadge(t, true), blocksNode(t),
       asking && h('span', { class: 'ntag need' }, tx('ui.yourCall')),
       t.state === 'paused' && h('span', { class: 'ntag strong' }, tx('ui.onHold')), t.state === 'planned' && h('span', { class: 'ntag' }, tx('state.planned')),
       held && h('span', { class: 'ntag strong' }, tx('ui.heldBy', { what: held.join(tx('ui.list')) })),
       G.loops.includes(t.key) && h('span', { class: 'ntag bad' }, tx('ui.loop')),
       (t.unknown || []).length > 0 && h('span', { class: 'ntag bad' }, tx('ui.unknownWait'))),
+    now ? h('p', { class: 'ns clamp2' }, sr(tx('ui.now')), now)
+      : before.length > 0 && (t.stage || '').trim() && h('p', { class: 'ns clamp2' }, sr(tx('ui.stage')), t.stage.trim()),      // 有前置的卡没现状时也退回短进度
     side && h('div', { class: 'nr' }, side), short,
     st.late.map((m) => h('div', { class: 'late' }, h('p', { class: 'say' }, m.text), stateNodes(m))),
     st.lost.map(factLine), mmNode(st.card));
 }
-const depSig = (t, space, shared, G) => JSON.stringify([t.title, t.state, t.display_state, t.stage, waitText(t), t.waits, t.pr_waits, t.cleared, t.waits_for, t.ready, t.passed, t.unknown, t.blocks, t.group,
+const depSig = (t, space, shared, G) => JSON.stringify([t.title, t.state, t.display_state, t.activity, t.status, t.stage, waitText(t), t.waits, t.pr_waits, t.cleared, t.waits_for, t.ready, t.passed, t.unknown, t.blocks, t.group,
   prSig(t), (t.decisions || []).map((d) => d.status), (t.messages || []).filter((m) => m.unseen_overdue).map((m) => [m.id, mem.copied[m.id] ? 1 : 0]), t.mismatches, shared.map((m) => [m.text, isLoud(m)]), t.facts.filter(lostFact).map((f) => [f.name, f.reply]),
   G.held[t.key], G.loops.includes(t.key), isNew(tkey(space, t.key), t.seq), WIDE.matches]);
 /* 从一张卡沿着线能走到的全部卡 */
@@ -997,8 +1005,16 @@ function depShell() {
   root.addEventListener('keyup', (e) => { if (e.key === 'Tab' && nodeOf(e)) nodeOf(e).scrollIntoView({ block: 'nearest', inline: 'nearest' }); });
   return root;
 }
-/* 没有连线的卡分两堆：要他出面的、进行中的直接摊开；其余（未开工、搁置）收进折叠条 */
+/* 没有连线的分两堆：要他出面的、进行中的一行一件摊开；其余（未开工、搁置）收进折叠条 */
 const splitLone = (lone, urgent) => [[...lone.filter(urgent), ...lone.filter((t) => !urgent(t) && t.state === 'active')], lone.filter((t) => !urgent(t) && t.state !== 'active')];
+/* 摊开的用列表页的任务行：要他出面的排最前，其余按分组排，组名只轻轻带一行 */
+function loneItems(space, sp, shown) {
+  const names = sp.groups.map((g) => g.name), at = (t) => (t.group ? names.indexOf(t.group) : -1);
+  const full = (t) => rowState(t, sharedOf(sp, t.key)).full, urgent = shown.filter(full), rest = shown.filter((t) => !full(t)).sort((a, b) => at(a) - at(b));
+  const row = (t) => { const shared = sharedOf(sp, t.key); return { key: 't:' + t.key, sig: rowSig(t, space, shared), build: () => taskRow(t, space, shared, true) }; };
+  return urgent.map(row).concat(rest.flatMap((t, i) => (t.group && (i === 0 || rest[i - 1].group !== t.group)
+    ? [{ key: 'g:' + t.group, sig: t.group, build: () => h('div', { class: 'gsub' }, t.group) }, row(t)] : [row(t)])));
+}
 function renderDeps(space, sp) {
   const G = sp.graph, byKey = new Map(sp.tasks.map((t) => [t.key, t]));
   mount($('#grid2'), [{ key: 'dep', sig: 'dep:' + space, build: depShell }]);
@@ -1022,12 +1038,14 @@ function renderDeps(space, sp) {
   const [shown, calm] = splitLone(G.lone.map((k) => byKey.get(k)), (t) => rowState(t, sharedOf(sp, t.key)).full);
   const open = mem.loneOpen.has(space) || calm.some((t) => t.key === mem.sel);
   const grid = (key) => ({ key, sig: 'grid', build: () => h('div', { class: 'dep-grid' }) });
-  mount(rest, [shown.length && head('h-lone', tx('ui.colLone'), shown.length), shown.length && grid('u'), calm.length && { key: 'f', sig: JSON.stringify([open, calm.map((t) => [t.title, isNew(tkey(space, t.key), t.seq)])]),
+  mount(rest, [shown.length && head('h-lone', tx('ui.colLone'), shown.length), shown.length && { key: 'u', sig: 'list', build: () => h('div', { class: 'grp' }) }, calm.length && { key: 'f', sig: JSON.stringify([open, calm.map((t) => [t.title, isNew(tkey(space, t.key), t.seq)])]),
     build: () => h('div', { class: 'queue dep-lone' }, h('button', { class: 'qsum', type: 'button', 'aria-expanded': String(open), 'data-focus': 'lone',
       onclick: () => { if (open) { mem.sel = null; mem.loneOpen.delete(space); } else mem.loneOpen.add(space); render(); } },
       h('b', null, tx('ui.lone', { n: calm.length })), calm.map((t, i) => h('span', null, t.title, i < calm.length - 1 && tx('ui.semi'))), h('span', { class: 'chev', 'aria-hidden': 'true' }))) },
     open && calm.length && grid('c')].filter(Boolean));
-  for (const [key, list] of [['u', shown], ['c', calm]]) { const e = rest.querySelector(':scope > [data-key="' + key + '"]'); if (e) mount(e, list.map((t) => node(t.key))); }
+  if (shown.length) mount(rest.querySelector(':scope > [data-key="u"]'), loneItems(space, sp, shown));
+  const folded = rest.querySelector(':scope > [data-key="c"]');
+  if (folded) mount(folded, calm.map((t) => node(t.key)));
   if (focused && !root.contains(document.activeElement)) {      // 原来那个按钮没了（写法换了、前置少了）：落在这张卡上
     const e = root.querySelector('[data-focus="' + CSS.escape(focused) + '"]') || (focusedAt && root.querySelector('[data-node="' + CSS.escape(focusedAt) + '"]'));
     if (e) e.focus({ preventScroll: true });

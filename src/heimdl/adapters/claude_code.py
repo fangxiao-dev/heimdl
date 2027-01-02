@@ -140,6 +140,15 @@ def transcript_of(data: dict, job: Path) -> str:
     return path
 
 
+def alive(job: Path) -> bool:
+    """守护进程的名单里还有没有这个 job 的进程。结束了的 job 可能留着过时的在办计数；名单读不出按没有。"""
+    try:
+        roster = json.loads((job.parent.parent / "daemon" / "roster.json").read_text(encoding="utf-8"))
+        return job.name in roster["workers"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
 def translate(name: str, job: Path) -> dict:
     """读一个 job 目录。任何读不出、认不得的情况都报 unreadable，不带旧值。"""
     try:
@@ -167,6 +176,9 @@ def translate(name: str, job: Path) -> dict:
             question = data.get("needs") or ""
         stamp = data.get("updatedAt")
         flight = data.get("inFlight") or {}
+        children = int(flight.get("tasks") or 0) + int(flight.get("queued") or 0)
+        if state == "done" and children and alive(job):
+            unified = "running"     # 自己说做完了，子代理或后台命令还在跑
         return {
             "name": name, "state": unified, "question": question,
             "_transcript": transcript,      # 只给摘要读，不上报
@@ -174,7 +186,7 @@ def translate(name: str, job: Path) -> dict:
             "ref": data.get("sessionId") or job.name,
             "cwd": data.get("cwd") or "",
             "updated_at": datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp() if stamp else None,
-            "children": int(flight.get("tasks") or 0) + int(flight.get("queued") or 0),
+            "children": children,
         }
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         return {"name": name, "state": "unreadable", "error": t("adapter.cannotReadJob", what=job.name, why=f"{type(exc).__name__}: {exc}")[:300]}

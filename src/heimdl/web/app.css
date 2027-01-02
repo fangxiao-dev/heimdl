@@ -98,7 +98,15 @@ svg.i{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.7;stro
 .row{display:flex;align-items:flex-start;gap:10px}
 .st{flex:none;width:16px;height:16px;margin-top:3px;border-radius:50%;display:grid;place-items:center;color:var(--teal)}
 .st.doing{border:2px solid currentColor;border-right-color:transparent;animation:spin 2s linear infinite}
-.st.idle,.st.stalled{border:2px solid var(--muted);color:var(--muted)}
+/* 在跑：缺一口、转着的圈。没人在跑：圈里一个实心方块。说不清：不转的整圈。等待中：沙漏（.st.wait）。不只靠颜色分 */
+.st.open{border:2px solid currentColor}
+.st.stalled{border:2px solid var(--ink2);color:var(--ink2)}
+.st.stalled::before{content:"";width:6px;height:6px;border-radius:1px;background:currentColor}
+.lr>.st{width:12px;height:12px;margin-top:4px;border-width:1.5px}
+.lr>.st.stalled::before{width:4px;height:4px}
+.lr>.st svg.i{width:9px;height:9px}
+.lr>.st.wait{border:0}
+.clamp2{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .st.planned{border:2px dashed var(--muted);color:var(--muted)}
 .st.paused{border:2px solid var(--muted);color:var(--muted)}
 .st.paused::before{content:"";width:6px;height:6px;border-left:2px solid currentColor;border-right:2px solid currentColor}
@@ -443,6 +451,11 @@ button.gc:hover{color:var(--ink)}
 .nr.one.cut>.gap{display:none}      /* 名字被截断时已经有一个“…” */
 .nr.one .who:not(.n){min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ntag{color:var(--muted);font-size:11.5px}
+.ntag.group{color:color-mix(in srgb,var(--muted) 86%,var(--card));font-size:11px}
+.ns{margin:0;padding-left:24px;color:var(--ink2);font-size:12.5px;line-height:1.55;overflow-wrap:anywhere}
+.gsub{padding:9px 18px 1px;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.grp>.gsub+.tr{border-top:0}
+.dep-rest .dec{border-left:0;border-radius:var(--r2)}      /* 和列表页一样 */
 .ntag.strong{color:var(--ink);font-weight:650}
 .ntag.need{padding:0 6px;border-radius:var(--r1);background:var(--warn-bg);color:var(--warn-ink);font-weight:650}
 .ntag.bad{color:var(--danger)}
@@ -481,6 +494,7 @@ a.prb:hover{color:var(--ink);box-shadow:inset 0 0 0 1px var(--muted)}
 /* ---- 收起的行、小标志、浮层 ---- */
 .st.wait{color:var(--muted)}
 .st.wait svg.i{width:17px;height:17px;stroke-width:2.2}
+.lr>.st.wait svg.i{width:13px;height:13px}
 .flag{flex:none;display:inline-grid;place-items:center;width:22px;height:22px;margin:-1px 0;border-radius:50%;color:var(--muted);vertical-align:middle;cursor:pointer}
 .flag svg.i{width:13px;height:13px;stroke-width:2.4;border:1.5px solid currentColor;border-radius:50%}
 button.flag:hover,.flag[aria-expanded=true]{color:var(--warn-ink);background:var(--warn-bg)}
