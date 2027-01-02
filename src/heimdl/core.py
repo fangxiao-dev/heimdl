@@ -1605,6 +1605,9 @@ class Store:
             self._link_waits(db, space["cards"])
             for card in space["cards"]:
                 card["display_state"] = self._display_state(card)
+                # 图标用的：进行中里只有绑着的会话确实在跑才算在跑；没绑、读不到的是说不清（open）
+                card["activity"] = ("open" if card["display_state"] == "running"
+                                    and not any(f["state"] == "running" for f in card["facts"]) else card["display_state"])
                 for item in card["mismatches"]:
                     if item["kind"] == "ended" and card["display_state"] == "stalled":
                         item["text"] = self.t("mm.stalled", text=item["text"])
@@ -2031,6 +2034,9 @@ class Store:
                     "pending_count": space["pending_count"],
                     "task_count": sum(1 for c in space["cards"] if c["state"] != "done"),
                     "running": sum(1 for c in space["cards"] if c["display_state"] == "running"),
+                    # 整个空间取一个：有在跑的 > 说不清的 > 没人在跑的 > 在等的
+                    "activity": next((a for a in ("running", "open", "stalled", "waiting")
+                                      if any(c["activity"] == a for c in space["cards"])), ""),
                     "unreadable": len({f["name"] for f in facts if f["state"] == "unreadable"}),
                 })
             out.sort(key=lambda s: (not s["pending"], not s["mismatches"], -(s["changed_at"] or 0)))

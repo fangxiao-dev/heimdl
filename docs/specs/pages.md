@@ -32,6 +32,19 @@ Only `http`, `https` and the schemes named in `link_schemes` are passed to the p
 
 In the drawer, "session ended, card still open" is not shown in red while the task has an open question or its stage says it is waiting for a person. The agent running the space is still told.
 
+## State icons
+
+One set of shapes everywhere, each with words for a screen reader, never told apart by colour alone.
+
+| Shape | Meaning |
+|---|---|
+| Turning ring with a gap | A session bound to the task is running |
+| Ring with a square in it | Nobody is running it: the sessions have stopped, or the progress says the work is done and the card is not closed |
+| Plain ring | Active, with no session to tell from: none is bound, or it cannot be read |
+| Hourglass | Waiting |
+
+A space card takes the first of these that any of its tasks has, in that order: running, no session to tell from, nobody running, waiting. Marks for a decision, a problem, not started, paused and closed are unchanged.
+
 ## Waits on links
 
 A task that waits for pull requests says so with their numbers, each a link, and notes the ones that were closed without merging or cannot be read. What it needs them for is shown in the task. Once they have arrived the row says there is nothing left to wait for.
@@ -49,13 +62,15 @@ Ordinary updates never change the order of rows.
 
 ## Space: dependency view
 
-Columns are computed from what each unfinished task waits for: `waits_for`, or the waits read from its text. In the first column, tasks that can move now are kept apart from those blocked by something outside the board, paused ones and ones that wait on each other. Tasks with no links are listed below the graph. Those still active, in whatever shown state, and those the user has to act on have their cards out under a heading with their count. The rest, planned and paused, fold into one line labelled “Planned or paused”, closed by default, which counts and names only them. Hovering or selecting a task highlights everything before and after it. Tasks behind a paused one are marked.
+Columns are computed from what each unfinished task waits for: `waits_for`, or the waits read from its text. In the first column, tasks that can move now are kept apart from those blocked by something outside the board, paused ones and ones that wait on each other. A card shows the title and then the task's current status, each cut at two lines; the full text is in the task. Without a status it shows the short progress. A card that waits still says what for.
+
+Tasks with no links are listed below the graph. Those still active, in whatever shown state, and those the user has to act on are rows, one task a line, the same rows as in the list view with the status under the title: first the ones the user has to act on, then the others by group. The rest, planned and paused, fold into one line labelled “Planned or paused”, closed by default, which counts and names only them. Hovering or selecting a task highlights everything before and after it. Tasks behind a paused one are marked.
 
 A graph wider than the page scrolls sideways. A faint fade marks an edge with more behind it, and a line above the graph says how many steps there are and which way to scroll; neither appears when the graph fits.
 
 Where lines are drawn, a card's waits on other tasks take one line: the first name, cut off if long, and how many there are when there are several. All names are in the task, which the count opens. What a card waits for outside the board is written in full. Below 900px there are no lines, and every name is listed on the card.
 
-The view is read-only. There is no dragging and no drawing of links.
+The graph is read-only: there is no dragging and no drawing of links. The rows below it behave as they do in the list view.
 
 ## Task
 

@@ -12,6 +12,8 @@ Programs report session and pull request state. Agents only bind a session name 
 
 **Pull requests** are open, draft, merged, closed, not read yet or unreadable, with their review decision, conflicts and checks. Checks are failed, pending, incomplete, passed or none.
 
+**Work left behind.** A session whose turn has ended while its subagents or background commands still run is running. A background job that calls itself done is reported so only while the host daemon still lists its process: a finished job can keep a stale count of work in flight. A server left running in the background keeps its session running for as long as it does.
+
 ## Claude desktop sessions (optional)
 
 With `desktop` switched on, the `claude_code` adapter also reads sessions of the Claude desktop app. It reads two things on this machine and writes neither: the registration each running process keeps, and the app's own list of its sessions. Neither format is published, so a new version of the app can make them unreadable.
@@ -26,8 +28,9 @@ The time of a desktop session is that of the last message in its record. Without
 |---|---|
 | A running process, busy | running |
 | A running process, waiting | waiting |
-| A running process, idle, or with only a background command left | done |
-| The same, while a subagent of it is still working | running, with the number of subagents |
+| A running process, idle | done |
+| A running process whose turn ended with a background command still going | running |
+| A running process, idle, while a subagent of it is still working | running, with the number of subagents |
 | A running process with another status | unreadable |
 | A running desktop process that does not say which session it is | counts as a registration that cannot be read |
 | No process, and the app lists the session | done. The app closes the processes of idle sessions |

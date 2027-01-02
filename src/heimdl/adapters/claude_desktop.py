@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from adapters import desktop_sessions as reader  # noqa: E402
 from texts import t  # noqa: E402
 
-STATES = {"busy": "running", "waiting": "waiting", "idle": "done", "shell": "done"}    # shell：一轮完了，后台命令还在跑
+STATES = {"busy": "running", "waiting": "waiting", "idle": "done", "shell": "running"}    # shell：一轮完了，后台命令还在跑
 LEFTOVER = 86400        # 清单里的最后活动比那份半路登记晚这么多：后来又用过、正常收掉了
 
 

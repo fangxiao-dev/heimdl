@@ -62,7 +62,7 @@ class Desktop(unittest.TestCase):
         return {name: fact["state"] for name, fact in self.collect(**more).items()}
 
     def test_registry_status_becomes_the_session_state(self):
-        for status, state in (("busy", "running"), ("waiting", "waiting"), ("idle", "done"), ("shell", "done"),
+        for status, state in (("busy", "running"), ("waiting", "waiting"), ("idle", "done"), ("shell", "running"),
                               ("mystery", "unreadable")):
             self.register(status=status, waitingFor="permission prompt")
             fact = self.collect({"ctl": A})["ctl"]

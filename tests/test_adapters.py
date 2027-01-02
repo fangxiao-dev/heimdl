@@ -111,6 +111,23 @@ class Replay(unittest.TestCase):
         path.write_text("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entries), encoding="utf-8")
         return str(path)
 
+    def test_a_finished_job_with_work_still_running_is_running(self):
+        flight = {"tasks": 1, "queued": 0, "kinds": ["local_bash"]}
+        self.job("aaa", "done", "idle", inFlight=flight)
+        state = lambda: claude_code.translate("ctl-a", self.jobs / "aaa")["state"]
+        self.assertEqual(state(), "done")               # 没有名单：进程早没了，计数是残留
+        roster = Path(self.tmp.name) / "daemon" / "roster.json"
+        roster.parent.mkdir()
+        roster.write_text(json.dumps({"workers": {"aaa": {}}}), encoding="utf-8")
+        self.assertEqual(state(), "running")
+        self.job("aaa", "done", "idle")
+        self.assertEqual(state(), "done")               # 没有在办的
+        self.job("aaa", "stopped", "idle", inFlight=flight)
+        self.assertEqual(state(), "done")               # 人停掉的不算
+        self.job("aaa", "done", "idle", inFlight=flight)
+        roster.write_text("{半截", encoding="utf-8")
+        self.assertEqual(state(), "done")
+
     def test_only_formal_fields_make_a_question(self):
         for detail in ("#8 等你手动合并", "请你看一下", "#2 可合，检查全过了"):
             path = self.transcript(self.say(detail))
