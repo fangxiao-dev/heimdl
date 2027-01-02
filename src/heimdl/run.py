@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 
 import texts
+from wording import link_scheme
 
 ROOT = Path(__file__).resolve().parent
 
@@ -32,6 +33,11 @@ def load(config_path: Path) -> dict[str, list[str]]:
         core += ["--allow-origin", config["allow_origin"]]
     if config.get("user"):
         core += ["--user", config["user"]]
+    schemes = config.get("link_schemes") or []
+    if not isinstance(schemes, list):
+        raise ValueError("link_schemes 要写协议名的列表")
+    for name in schemes:
+        core += ["--link-scheme", link_scheme(name)]
     lang = config.get("lang")
     if lang:
         if lang not in texts.LANGS:
@@ -60,6 +66,8 @@ def load(config_path: Path) -> dict[str, list[str]]:
                 argv.append("--desktop")
         elif name == "hermes":
             argv += ["--file", str(options["file"])]
+            if options.get("chat"):
+                argv += ["--chat", str(options["chat"])]
         elif name == "github":
             ignore = options.get("ignore_authors") or []
             if not isinstance(ignore, list) or any(not isinstance(x, str) for x in ignore):

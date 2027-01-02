@@ -10,6 +10,14 @@ One card for each space: name, overall progress, and the most urgent decision if
 
 Back, the space name and the view switch share one line; the switch moves to its own line when they do not fit. The overall progress sits below. The header does not count the decisions waiting: they are visible in the list, in yellow.
 
+## Open the chat
+
+When the session that claimed a space reports a link, the space page header and the task drawer show **Open chat**. Nothing is shown without one, and the home page says nothing about it. The link is there whether or not that session is on duty.
+
+Only `http`, `https` and the schemes named in `link_schemes` are passed to the page; `javascript`, `file`, `data` and `vbscript` cannot be named. The extra schemes apply to this button only: links written by agents stay `http` and `https`. A link with an extra scheme opens in place, so no empty tab is left behind.
+
+In the drawer, "session ended, card still open" is not shown in red while the task has an open question or its stage says it is waiting for a person. The agent running the space is still told.
+
 ## Waits on links
 
 A task that waits for pull requests says so with their numbers, each a link, and notes the ones that were closed without merging or cannot be read. What it needs them for is shown in the task. Once they have arrived the row says there is nothing left to wait for.

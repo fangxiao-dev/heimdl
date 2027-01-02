@@ -750,6 +750,20 @@ class Run(unittest.TestCase):
         argv = run.load(self.config)["claude_code"]
         self.assertEqual(argv[argv.index("--digest-model"):][:4], ["--digest-model", "m1", "--digest-endpoint", "https://x/y"])
 
+    def test_chat_link_and_schemes_come_from_the_configuration(self):
+        import run
+
+        self.config.write_text(json.dumps({"link_schemes": ["myapp"], "adapters": {"hermes": {"file": "ask.json", "chat": "myapp://open/7"}}}), encoding="utf-8")
+        commands = run.load(self.config)
+        self.assertEqual(commands["core"][-2:], ["--link-scheme", "myapp"])
+        self.assertEqual(commands["hermes"][-2:], ["--chat", "myapp://open/7"])
+        self.config.write_text(json.dumps({}), encoding="utf-8")
+        self.assertNotIn("--link-scheme", run.load(self.config)["core"])
+        for bad in (["javascript"], "myapp", ["file"]):
+            self.config.write_text(json.dumps({"link_schemes": bad}), encoding="utf-8")
+            with self.subTest(bad), self.assertRaises(ValueError):
+                run.load(self.config)
+
     def test_the_scan_starts_only_with_its_own_entry(self):
         import run
 

@@ -3449,6 +3449,51 @@ class Scan(Base):
             self.store.settings("user", scan_enabled="yes")
 
 
+class ChatLinks(Base):
+    """负责人的聊天链接：配置放行的协议才给出去；会话停了按钮也还在。"""
+    BAD = ("javascript:alert(1)", " JavaScript:alert(1)", "java\tscript:alert(1)", "file:///etc/passwd", "data:text/html,x", "vbscript:x", "otherapp://x", "plain text", "//no-scheme")
+
+    def owner_link(self, link, schemes=("myapp",), state="done"):
+        store = Store(self.db, link_schemes=schemes)
+        store.update("p", "甲", intro="事", tasks=[{"key": "a", "title": "题"}])
+        store.claim("boss", "boss", "甲")
+        store.report_sessions("host", [{"name": "boss", "state": state, "link": link}])
+        view = store.space("甲")
+        self.assertEqual(view["unassigned"][0]["link"] if view["unassigned"] else view["owner_link"], view["owner_link"])
+        return view["owner_link"]
+
+    def test_only_web_and_configured_schemes_get_through(self):
+        for link in ("myapp://open/7", "https://example.org/chat", "http://127.0.0.1/x"):
+            self.assertEqual(self.owner_link(link), link)
+        for link in self.BAD:
+            self.assertEqual(self.owner_link(link), "", link)
+        self.assertEqual(self.owner_link("myapp://open/7", schemes=()), "")      # 默认一个新协议都不放行
+
+    def test_dangerous_schemes_cannot_be_configured(self):
+        for name in ("javascript", "file", "data", "vbscript", "My:app", "", None):
+            with self.subTest(name), self.assertRaises(ValueError):
+                Store(self.db, link_schemes=(name,))
+
+    def test_an_ended_turn_does_not_take_the_link_away(self):
+        self.assertEqual(self.owner_link("myapp://open/7", state="done"), "myapp://open/7")
+        store = Store(self.db, link_schemes=("myapp",))
+        self.assertEqual(store.space("甲")["owner"], "")       # 不在岗了
+        self.assertEqual(store.spaces()["link_schemes"], ["myapp"])
+        store.release("boss", space="甲", session="boss")
+        self.assertEqual(store.space("甲")["owner_link"], "")      # 没人负责就没有
+
+    def test_ended_session_is_not_red_while_someone_is_awaited(self):
+        store = Store(self.db, user="小明")
+        store.update("p", "甲", intro="事", tasks=[{"key": k, "title": k, "sessions": [k]} for k in ("asked", "you", "owner", "plain")])
+        store.ask("p", "甲", "选哪个？", task="asked")
+        store.update("p", "甲", tasks=[{"key": "you", "stage": "等你定"}, {"key": "owner", "stage": "等 owner 选"}, {"key": "plain", "stage": "在改"}])
+        store.report_sessions("host", [{"name": k, "state": "done"} for k in ("asked", "you", "owner", "plain")])
+        calm = {k: [m.get("calm", False) for m in store.task("甲", k)["mismatches"] if m["kind"] == "ended"] for k in ("asked", "you", "owner", "plain")}
+        self.assertEqual(calm, {"asked": [True], "you": [True], "owner": [True], "plain": [False]})
+        told = {key for m in store.brief()["mismatches"] if m["kind"] == "ended" for key in m["tasks"]}
+        self.assertEqual(told, {"asked", "you", "owner", "plain"})      # 给负责人的提醒照旧
+
+
 class Graph(Base):
     """依赖视图的分层：由核心算，页面只画。"""
     def setUp(self):

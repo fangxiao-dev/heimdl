@@ -40,6 +40,7 @@ function h(tag, attrs, ...kids) {
 const SVG = {
   back: '<path d="m15 18-6-6 6-6"/>', x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>', warn: '<path d="M12 7v6"/><path d="M12 17h.01"/>',
+  chat: '<path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l1.8-2.6A7.5 7.5 0 1 1 20 11.5z"/>',
   ask: '<path d="M9.5 9a2.5 2.5 0 1 1 3.6 2.2c-.8.5-1.1 1-1.1 1.8"/><path d="M12 17h.01"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.6h.01"/>',
   hourglass: '<path d="M7 4h10"/><path d="M7 20h10"/><path d="M8 4c0 4 4 5 4 8s-4 4-4 8"/><path d="M16 4c0 4-4 5-4 8s4 4 4 8"/>',
@@ -54,6 +55,16 @@ const SVG = {
 function icon(n) { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('class', 'i'); s.setAttribute('viewBox', '0 0 24 24'); s.innerHTML = SVG[n]; return s; }
 /* 链接只认 http 和 https；别的一律当纯文字 */
 function safeUrl(u) { try { const x = new URL(String(u)); return x.protocol === 'http:' || x.protocol === 'https:' ? x.href : null; } catch { return null; } }
+/* 打开负责人聊天的按钮。只有这里认配置放行的协议：PR 和正文里的链接是 agent 写的，仍只认 http、https。
+ * 没有链接什么都不给。自定义协议不开新标签页，页面原地不动，交给系统去打开。 */
+const NEVER_LINK = ['javascript:', 'file:', 'data:', 'vbscript:'];
+function chatLink(space, focus) {
+  const raw = ((S.space[space] || {}).owner_link) || '';
+  let u; try { u = new URL(raw); } catch { return null; }
+  const web = u.protocol === 'http:' || u.protocol === 'https:';
+  if (!web && (NEVER_LINK.includes(u.protocol) || !((S.spaces || {}).link_schemes || []).includes(u.protocol.slice(0, -1)))) return null;
+  return h('a', { class: 'chat', href: raw, target: web ? '_blank' : null, rel: 'noopener noreferrer', 'data-focus': focus }, icon('chat'), tx('ui.openChat'));
+}
 function linkOr(text, url, cls) {
   const href = safeUrl(url);
   return href ? h('a', { class: cls, href, target: '_blank', rel: 'noopener noreferrer' }, text, ' ↗') : h('span', { class: cls }, text);
@@ -1079,10 +1090,10 @@ function renderSpace(r) {
   const unbound = sp.unassigned || [], calm = unbound.filter((f) => !hasLoud(f)), known = new Set(unbound.map((f) => f.name));
   const orphan = (sp.session_mismatches || []).filter((m) => !isLoud(m) && !(m.tasks || []).length && !known.has(m.session));
   const hk = 's:' + name;
-  mount($('#head'), [{ key: 'h:' + name, sig: JSON.stringify([sp.name, sp.intro, sp.summary, stats.map((n) => n.textContent), calm.map(sessionSig), orphan, mem.peek.has(hk), minute(), !!sp.graph, mem.view]), build: () => headNode(hk,
+  mount($('#head'), [{ key: 'h:' + name, sig: JSON.stringify([sp.name, sp.intro, sp.summary, stats.map((n) => n.textContent), calm.map(sessionSig), orphan, mem.peek.has(hk), minute(), !!sp.graph, mem.view, sp.owner_link]), build: () => headNode(hk,
     [h('h1', null, sp.name, infoBtn(sp))], sessionNotes(calm).concat(orphan.map((m) => h('p', { class: 'note' }, m.text))),
     h('button', { class: 'back', type: 'button', title: tx('ui.allSpaces'), 'aria-label': tx('ui.allSpaces'), 'data-focus': 'back', onclick: up }, icon('back')),
-    viewSwitch(sp), (sp.summary || stats.length > 0) && h('div', { class: 'hsub' }, sp.summary && h('p', null, sp.summary), stats.length > 0 && h('div', { class: 'corner' }, dots(stats)))) }]);
+    chatLink(name, 'chat'), viewSwitch(sp), (sp.summary || stats.length > 0) && h('div', { class: 'hsub' }, sp.summary && h('p', null, sp.summary), stats.length > 0 && h('div', { class: 'corner' }, dots(stats)))) }]);
   const sm = (sp.session_mismatches || []).filter(isLoud);
   mount($('#sm'), sm.length ? [{ key: 'sm', sig: JSON.stringify(sm), build: () => smNode(name, sm) }] : []);
   const closedAsking = depsOn(sp) ? sp.tasks.filter((t) => t.state === 'done' && rowState(t, sharedOf(sp, t.key)).full) : [];
@@ -1170,7 +1181,7 @@ function buildDrawer(r, t) {
   const ds = t.display_state;
   /* 下面 PR 区已经有的链接，顶部不重复 */
   const below = new Set((t.pr_facts || []).map((p) => p.url));
-  root.append(h('div', { class: 'chips' }, h('span', { class: 'chip state' }, DS_TEXT[ds] || STATE_TEXT[t.state] || ''),
+  root.append(h('div', { class: 'chips' }, h('span', { class: 'chip state' }, DS_TEXT[ds] || STATE_TEXT[t.state] || ''), chatLink(spaceName, 'dchat'),
     (t.prs || []).filter((u) => !below.has(u)).map((u) => focusKey(linkOr('PR ' + prNum(u), u, 'chip'), 'chip:' + u))));
   const sec = (label, ...kids) => { const k = kids.flat(Infinity).filter(Boolean); if (!k.length) return; root.append(h('span', { class: 'lab2' }, label), ...k); };
   const live = (t.decisions || []).filter((d) => ['open', 'saved', 'seen'].includes(d.status));
@@ -1196,7 +1207,7 @@ function buildDrawer(r, t) {
     root.append(h('span', { class: 'lab2' }, facts.length && prs.length ? tx('ui.sessionsPrs') : prs.length && !facts.length && !mm.length ? 'PR' : tx('ui.sessions')));
     facts.forEach((f) => root.append(h('div', { class: 'fact' }, sessRow(f), f.question && h('div', { class: 'qq' }, f.question), f.detail && h('div', null, f.detail), sessDigest(f))));
     prs.forEach((p) => root.append(h('div', { class: 'fact' }, prRow(p), p.title && h('div', null, p.title))));
-    if (mm.length) root.append(h('div', { class: 'fact' + (mm.some(isLoud) ? ' bad' : '') }, mm.map((m) => h('div', { class: 'mm' + (m.kind === 'maybe_lost' ? ' soft' : '') }, mmText(m)))));
+    if (mm.length) root.append(h('div', { class: 'fact' + (mm.some(isLoud) ? ' bad' : '') }, mm.map((m) => h('div', { class: 'mm' + (m.kind === 'maybe_lost' ? ' soft' : m.calm ? ' calm' : '') }, mmText(m)))));
   }
   /* 关键变化只留进展本身：整理动作、会话状态、拍板往来（上面已有）、下一步、和当前一样的现状都不列 */
   const ch = (t.changes || []).filter((c) => c.text && ((c.kind === 'pr' && prNews(c)) || c.kind === 'message' ||
@@ -1229,7 +1240,7 @@ function renderDrawer(r) {
   const t = S.task[r.space + '\u0001' + r.task] || null;
   const listed = S.space[r.space] && S.space[r.space].tasks.find((x) => x.key === r.task);
   if (t) markSeen(tkey(r.space, r.task), t.seq); else if (listed) markSeen(tkey(r.space, r.task), listed.seq);
-  const sig = drawerSig(r, t) + '|' + r.space + '|' + r.task;
+  const sig = drawerSig(r, t) + '|' + r.space + '|' + r.task + '|' + ((S.space[r.space] || {}).owner_link || '');
   if (d.dataset.sig !== sig) {
     const keep = d.dataset.rk === r.space + '/' + r.task ? d.scrollTop : 0, ae = document.activeElement, f = ae && d.contains(ae) ? snap(ae) : null;
     swapDrawer(d, buildDrawer(r, t), d.dataset.rk === r.space + '/' + r.task); d.dataset.sig = sig; d.dataset.rk = r.space + '/' + r.task;
