@@ -25,7 +25,7 @@ One proxy, many controllers, one board.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/roles-dark.svg">
-  <img alt="You talk with the proxy, and you see and decide on Heimdl, a panel beside it. The proxy dispatches to Controller A and Controller B, and each dispatches to its workers. Heimdl shows the controllers' level." src="docs/images/roles-light.svg">
+  <img alt="You steer a single proxy, which steers Controller A and Controller B, and each controller dispatches to its workers. Heimdl, a decision board, shows the controllers: A is running, B needs a decision. The proxy sends Heimdl updates and picks up answers; you see and decide there." src="docs/images/roles-light.svg">
 </picture>
 
 | Level | Role | What it is |
