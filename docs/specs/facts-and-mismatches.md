@@ -16,7 +16,9 @@ Programs report session and pull request state. Agents only bind a session name 
 
 With `desktop` switched on, the `claude_code` adapter also reads sessions of the Claude desktop app. It reads two things on this machine and writes neither: the registration each running process keeps, and the app's own list of its sessions. Neither format is published, so a new version of the app can make them unreadable.
 
-Only desktop sessions count. Command-line and child sessions are not reported from their registrations.
+Only desktop sessions count. Command-line and child sessions are not reported from their registrations. Nor is a side chat, a session the app has titled `Side chat`: it is a question beside a session, and it is listed only when mapped by ID.
+
+The time of a desktop session is that of the last message in its record. Without one, it is when the status last changed, or for a closed process the last activity the app lists. The file time of a record is not used.
 
 | What was read | Reported |
 |---|---|

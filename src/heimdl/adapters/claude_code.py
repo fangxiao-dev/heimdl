@@ -224,7 +224,7 @@ def collect(jobs: Path, mapped: dict, hours: float = 0, watched: dict | None = N
             desktop: claude_desktop.Desktop | None = None) -> list[dict]:
     if desktop:
         desktop.refresh()
-    facts = [desktop.fact(name, short) if desktop and claude_desktop.ID.fullmatch(short) else translate(name, jobs / short)
+    facts = [desktop.fact(name, short) if desktop and claude_desktop.reader.ID.fullmatch(short) else translate(name, jobs / short)
              for name, short in mapped.items()]
     if hours > 0 and (jobs.is_dir() or desktop):
         facts += discover(jobs, mapped, hours, watched or {}, desktop)
@@ -251,7 +251,7 @@ def main(argv=None) -> int:
     if any("=" not in item for item in args.map):
         parser.error("--map 要写成 登记名=短id")
     worker = None       # 摘要另开线程：调模型慢，不能拖住状态上报
-    desktop = claude_desktop.Desktop(args.jobs_dir.parent) if args.desktop else None
+    desktop = claude_desktop.Desktop(args.jobs_dir.parent, talk=messages) if args.desktop else None
     while True:
         try:
             mapped = json.loads(args.config.read_text(encoding="utf-8")) if args.config else {}

@@ -13,3 +13,4 @@ Expected behaviour belongs in a [spec](../specs/README.md). If a test or a check
 | JSON arguments fail on Windows | [PowerShell 5.1 drops quotes](windows-powershell-drops-quotes.md) |
 | Behaviour or test results differ between operating systems | [Platform differences](platform-differences.md) |
 | Waits on links disappear after going back a version | [Going back a version](going-back-a-version.md) |
+| A desktop session shows the wrong state or time | [Desktop session files](desktop-session-files.md) |

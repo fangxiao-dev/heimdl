@@ -17,9 +17,9 @@ import texts                        # noqa: E402
 texts.DEFAULT_LANG = "zh"         # 和 test_adapters 一样
 
 if (APP / "adapters").is_dir():
-    from adapters import claude_code, claude_desktop
+    from adapters import claude_code, claude_desktop, desktop_sessions
 else:
-    claude_code = claude_desktop = None
+    claude_code = claude_desktop = desktop_sessions = None
 
 A, B = "local_aaaaaaaa-0000", "local_bbbbbbbb-0000"
 
@@ -34,7 +34,7 @@ class Desktop(unittest.TestCase):
         self.records = root / "app" / "claude-code-sessions" / "account" / "org"
         for folder in (self.jobs, self.sessions, self.records, root / "projects" / "p"):
             folder.mkdir(parents=True)
-        self.desktop = claude_desktop.Desktop(root, [root / "app"])
+        self.desktop = claude_desktop.Desktop(root, [root / "app"], talk=claude_code.messages)
         self.now = time.time()
 
     def register(self, ident=A, name="菜谱主控", status="busy", file=None, **more):
@@ -71,10 +71,28 @@ class Desktop(unittest.TestCase):
         self.register(status="shell")
         self.assertEqual(self.collect({"ctl": A})["ctl"]["children"], 1)
 
-    def test_a_busy_session_counts_its_record_as_progress(self):
-        self.register(statusUpdatedAt=1000_000)
-        (Path(self.tmp.name) / "projects" / "p" / f"s-{A}.jsonl").write_text("{}", encoding="utf-8")
-        self.assertAlmostEqual(self.collect({"ctl": A})["ctl"]["updated_at"], time.time(), delta=30)
+    def said(self, ident, *entries):
+        path = Path(self.tmp.name) / "projects" / "p" / f"s-{ident}.jsonl"
+        path.write_text("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entries), encoding="utf-8")
+
+    def test_progress_is_the_last_message_not_the_file_time(self):
+        at = lambda stamp: {"type": "assistant", "uuid": stamp, "timestamp": stamp, "message": {"content": [{"type": "text", "text": "在改"}]}}
+        self.register(statusUpdatedAt=1_000_000)
+        self.assertEqual(self.collect({"ctl": A})["ctl"]["updated_at"], 1000)     # 记录里还没有消息
+        self.said(A, at("2027-01-15T08:00:00.000Z"), {"type": "queue-operation", "operation": "enqueue"},
+                  {"type": "system", "timestamp": "2027-01-15T09:00:00.000Z"})    # 记账行改了文件时间，不算动过
+        for ident in (A, B):
+            self.assertEqual(self.collect({"ctl": A})["ctl"]["updated_at"], 1800000000.0, ident)
+        (self.sessions / f"{A}.json").unlink()
+        self.keep()
+        self.assertEqual(self.collect({"ctl": A})["ctl"]["updated_at"], 1800000000.0)
+
+    def test_side_chats_are_not_sessions_of_their_own(self):
+        self.register(A, "Side chat")
+        self.register(B, "起的别名", file="b")
+        self.keep(B, "Side chat")
+        self.assertEqual(self.collect(bound=["Side chat", "起的别名"]), {})
+        self.assertEqual(self.states(mapped={"ctl": A}), {"ctl": "running"})      # 明确按编号指定的照报
 
     def test_command_line_and_child_sessions_are_not_reported(self):
         self.register(A, "命令行", entrypoint="cli")
@@ -160,12 +178,43 @@ class Desktop(unittest.TestCase):
 
     def test_command_reads_the_desktop_app_directories(self):
         self.register()
-        with mock.patch.object(claude_desktop, "app_dirs", lambda: []), mock.patch.object(claude_code, "call") as call, \
+        with mock.patch.object(desktop_sessions, "app_dirs", lambda: []), mock.patch.object(claude_code, "call") as call, \
                 mock.patch("sys.stdout"), mock.patch.object(claude_code.digest, "run_round"):
             call.side_effect = lambda url, path, body=None, **more: {"sessions": []} if body else {"bound": [], "alive": []}
             self.assertEqual(claude_code.main(["--jobs-dir", str(self.jobs), "--desktop"]), 0)
         sent = call.call_args_list[-1].args[2]["sessions"]
         self.assertEqual([(s["name"], s["state"]) for s in sent], [("菜谱主控", "running")])
+
+
+@unittest.skipUnless(desktop_sessions, "没有适配层")
+class Reader(unittest.TestCase):
+    """读取模块另有工具按路径单独加载，这里守住它的用法。"""
+
+    def test_loads_alone_and_keeps_its_shapes(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            root = Path(tmp)
+            records = root / "app" / "claude-code-sessions" / "account" / "org"
+            records.mkdir(parents=True)
+            (root / "sessions").mkdir()
+            (root / "sessions" / "1.json").write_text(json.dumps(
+                {"pid": os.getpid(), "entrypoint": "claude-desktop", "hostSessionId": A, "sessionId": "now"}), encoding="utf-8")
+            (records / f"{A}.json").write_text(json.dumps(
+                {"title": "菜谱主控", "cliSessionId": "now", "priorCliSessionIds": ["then"], "lastActivityAt": 2000}), encoding="utf-8")
+            script = """
+import importlib.util, json, sys
+path, root, ident = sys.argv[1:]
+before = list(sys.path)
+spec = importlib.util.spec_from_file_location("alone", path)
+reader = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(reader)
+live, broken = reader.registry(root)
+print(json.dumps([sys.path == before, sorted(set(sys.modules) & {"adapters", "core", "texts", "client"}), list(live), broken,
+                  reader.listed([root + "/app"], ident), reader.listed([root + "/app"], "local_*"), len(reader.app_dirs()) > 0]))
+"""
+            done = subprocess.run([sys.executable, "-I", "-c", script, str(APP / "adapters" / "desktop_sessions.py"), tmp, A],
+                                  capture_output=True, check=True)
+        row = {"title": "菜谱主控", "archived": False, "sessions": ["then", "now"], "cwd": "", "at": 2.0}
+        self.assertEqual(json.loads(done.stdout), [True, [], [A], False, {A: row}, {}, True])
 
 
 if __name__ == "__main__":
