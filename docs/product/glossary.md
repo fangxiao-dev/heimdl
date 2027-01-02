@@ -15,6 +15,8 @@ Use these words in code, documents and interface text.
 | **Stage** | A few words of progress shown at the end of a task row | The full status |
 | **Waits for** | Another task that must finish first | Queue order |
 | **Waiting on** | Something outside the board, such as a reply | Another task |
+| **Awaited link** | A pull request a task waits to see merged, checked by a program | A link the task produced |
+| **Cleared** | Everything a task waited for has arrived | Started, or done |
 | **Decision** | A question for the user, with background, options and a suggestion | A notification |
 | **Claim** | An agent, normally the proxy, taking responsibility for handling a space's answers | Ownership of its tasks |
 | **Fact** | Something a program read, with the time it was read | Anything an agent wrote |

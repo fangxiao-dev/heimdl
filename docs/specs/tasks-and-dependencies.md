@@ -19,7 +19,7 @@ A task has a key that is unique within its space and does not change. Its title,
 | `paused` | Set aside |
 | `done` | Closed |
 
-Changing the title, status, next action, stage, outside wait or prerequisites of a closed task is rejected unless the same request also sets its state.
+Changing the title, status, next action, stage, outside wait, prerequisites, awaited links or what it needs them for, on a closed task, is rejected unless the same request also sets its state.
 
 **Closing is always a judgement.** A merged pull request never closes a task. The board only points out that the task has not been updated since.
 
@@ -28,14 +28,26 @@ Changing the title, status, next action, stage, outside wait or prerequisites of
 | Field | Use |
 |---|---|
 | `waits_for` | Tasks in the same space that must finish first |
-| `waiting_on` | Someone or something outside the board, in words |
+| `waits_for_prs` | Pull request links that must be merged, from anywhere |
+| `waiting_on` | Someone or something outside the board, in words. Nothing checks it |
+| `needed_for` | Which step cannot be done without what is awaited. Optional |
 | `related` | Connected, but not blocking |
 
-`waits_for` rejects a key that does not exist, the task itself, and any cycle. When every task in the list is closed, the board reports that the wait is over.
+`waits_for` rejects a key that does not exist, the task itself, and any cycle. When every task in the list is closed, the board reports that the wait is over. `waits_for_prs` takes only full `https` links.
+
+### Awaited links
+
+An awaited link counts once a read has said it is merged. That is remembered, so a later failed or stale read does not block the task again. Not read yet, unreadable, open, draft and closed without merging do not count. A new commit or review changes nothing here.
+
+### Cleared
+
+A task is cleared when it has at least one condition in `waits_for` or `waits_for_prs`, all of them are met and `waiting_on` is empty. A cleared task that is not paused is listed under `ready` in the overview, is not folded as waiting, and takes the first column of the dependency view even without lines. Its state does not change: a planned task stays planned, and nothing is closed or started.
+
+Work done one item at a time by choice is not a wait. Record it as `planned`.
 
 ### Waits read from text
 
-When `waits_for` is empty but a task says it is waiting, the board also recognises a wait from its words: a pull request number that exactly one other task binds, or the full title or key of another task in `waiting_on`. These are shown and drawn like listed prerequisites, but they never declare the task unblocked as a whole: when one of them arrives the board says which. What it cannot tell is reported as unknown.
+When `waits_for` and `waits_for_prs` are empty but a task says it is waiting, the board also recognises a wait from its words: a pull request number that exactly one other task binds, or the full title or key of another task in `waiting_on`. These are shown and drawn like listed prerequisites, but they never declare the task unblocked as a whole: when one of them arrives the board says which. What it cannot tell is reported as unknown.
 
 A dependency means the later task **cannot** proceed. Doing tasks one at a time by choice is not a dependency and must not be recorded as one.
 
@@ -45,8 +57,9 @@ For an active task, the first matching row applies:
 
 | Shown as | When |
 |---|---|
+| Waiting | An awaited link is not merged |
 | Waiting | It has an outside wait, or an unfinished prerequisite |
-| Stalled | Its prerequisites are all closed, but its stage is empty or still says it is waiting |
+| Stalled | Everything it waited for has arrived, but its stage is empty or still says it is waiting |
 | Waiting | Its stage says it is waiting |
 | Stalled | Its stage says it is finished |
 | Waiting | All its sessions have stopped, and one of them left a question |

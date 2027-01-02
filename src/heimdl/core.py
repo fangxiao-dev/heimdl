@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import texts
-from wording import PR_READ, clip, say
+from wording import PR_READ, clip, say, pr_name
 
 DEFAULT_USER = "user"           # 拍板的人；他写的答复和留言才需要 agent 取。名字可配，见 Store
 INTRO_MAX = 100
@@ -36,6 +36,8 @@ STATUS_TEXT = {"open": "等他定", "saved": "已保存", "seen": "agent 已看�
 TASK_STATES = ("active", "planned", "paused", "done")
 VAGUE_WAIT = re.compile(r"前一[个件]|上一[个件]|前面|前置")
 PR_NUMBER = re.compile(r"/(\d+)/?$")
+LINK = re.compile(r"https://[^\s，。、；）)」”]+")
+MERGE_WAIT = re.compile(r"合入|合并|合了|合完|\bmerg(e|ed|ing)\b", re.I)      # 单一个“合”会认到“合同”
 ANNOTATION = re.compile(r"[（(]\s*#(\d+)\s*[）)]")
 CARD_ORDER = {"running": 0, "stalled": 0, "waiting": 1, "planned": 2, "paused": 3, "done": 4}    # display_state；stalled 和 running 同档：会话停了、起了，行不挪位置
 # 短进度开头几个字就说清了在等还是做完了；别的宿主可能写英文
@@ -45,13 +47,13 @@ BARE_WAIT = re.compile(r"^(在?等待?|待|wait(ing)?|awaiting|blocked|pending)�
 DONE_STAGE = re.compile(r"^(已(合入|结票|收口|完成(?!一半|度|部分)|做完|上线)|(done|merged|completed|finished|shipped|released)(?![a-z]))",
                         re.I)
 DOING_STAGE = re.compile(r"^(在(?!线|途)|(in progress|working|doing)(?![a-z]))", re.I)
-TASK_TEXT = ("title", "status", "next", "waiting_on", "state", "group", "stage")
-CONTENT_FIELDS = ("title", "status", "next", "stage", "waiting_on", "waits_for")     # 写了就盖掉任务内容的字段
-TASK_LISTS = ("related", "sessions", "prs", "waits_for")
+TASK_TEXT = ("title", "status", "next", "waiting_on", "state", "group", "stage", "needed_for")
+CONTENT_FIELDS = ("title", "status", "next", "stage", "waiting_on", "waits_for", "waits_for_prs", "needed_for")     # 写了就盖掉任务内容的字段
+TASK_LISTS = ("related", "sessions", "prs", "waits_for", "waits_for_prs")
 LIST_OPS = tuple(f"{op}_{name}" for name in TASK_LISTS for op in ("add", "remove"))
 SPACE_FIELDS = ("intro", "summary", "project_dir", "links")
 # “有更新”(seq) 只认他会关心的变化；他自己的操作、机器事实、心跳、摘要都不算。参数是拍板人的名字。
-NOTABLE = ("by<>? AND ((kind='task' AND field IN ('created','status','next','waiting_on','waits_for','state','stage'))"
+NOTABLE = ("by<>? AND ((kind='task' AND field IN ('created','status','next','waiting_on','waits_for','waits_for_prs','state','stage'))"
            " OR (kind='space' AND field IN ('created','summary'))"
            " OR (kind='decision' AND field IN ('asked','processed'))"
            " OR (kind='message' AND field IN ('written','processed')))")
@@ -130,12 +132,19 @@ def open_waits(card) -> list[str]:
     return [w["title"] for w in card["waits"] if not w["done"]]
 
 
+def unmet(card) -> list[str]:
+    """还没合入的等待链接。"""
+    return [p["url"] for p in card["pr_waits"] if not p["met"]]
+
+
 def wait_target(card, t) -> str:
     """收起行上的分组名：在等哪件任务、哪个 PR、谁。短进度比 waiting_on 短而准，先看它；认不出归“其他”。"""
     titles = open_waits(card)
     if titles:
         return t("core.waitTasks" if len(titles) > 1 else "core.waitTask", title=titles[0], n=len(titles), more=len(titles) - 1)
     texts = (card["stage"] if WAIT_STAGE.match(card["stage"]) else "", card["waiting_on"])
+    if unmet(card):
+        return pr_name(unmet(card)[0])
     number = re.search(r"#\d+", " ".join(texts))
     if number:
         return number[0]
@@ -176,6 +185,13 @@ def migrate(db) -> None:
         if "waits_for" not in [row[1] for row in db.execute("PRAGMA table_info(tasks)")]:
             db.execute("ALTER TABLE tasks ADD COLUMN waits_for TEXT NOT NULL DEFAULT '[]'")
         db.execute("PRAGMA user_version=4")
+    if db.execute("PRAGMA user_version").fetchone()[0] < 5:
+        # 5：等哪些 PR、为什么离不开它。只加两列，旧版照常能开。
+        have = [row[1] for row in db.execute("PRAGMA table_info(tasks)")]
+        for column, kind in (("waits_for_prs", "TEXT NOT NULL DEFAULT '[]'"), ("needed_for", "TEXT NOT NULL DEFAULT ''")):
+            if column not in have:
+                db.execute(f"ALTER TABLE tasks ADD COLUMN {column} {kind}")
+        db.execute("PRAGMA user_version=5")
     db.execute("COMMIT")
 
 
@@ -325,10 +341,14 @@ class Store:
                 values = json.loads(fields.get(name, old[name]))
                 values += [v for v in dict.fromkeys(add) if v not in values]
                 fields[name] = json.dumps([v for v in values if v not in remove], ensure_ascii=False)
-        if "waits_for" in fields:
-            fields["waits_for"] = json.dumps(list(dict.fromkeys(json.loads(fields["waits_for"]))), ensure_ascii=False)
-        if "prs" in fields:     # 新绑的链接若只剩过期的旧读数，扔掉它，让上报方马上重读
-            for url in set(json.loads(fields["prs"])) - set(json.loads(old["prs"])):
+        for name in ("waits_for", "waits_for_prs"):
+            if name in fields:
+                fields[name] = json.dumps(list(dict.fromkeys(json.loads(fields[name]))), ensure_ascii=False)
+        for url in json.loads(fields.get("waits_for_prs", "[]")):
+            if not LINK.fullmatch(url):       # 写个“#12”进来永远等不到，当场说
+                raise ValueError(f"waits_for_prs 要填 PR 的完整链接（https://…，适配层只读 https），不认识“{url}”")
+        for name in ("prs", "waits_for_prs"):     # 新绑、新等的链接若只剩过期的旧读数，扔掉它，让上报方马上重读
+            for url in set(json.loads(fields.get(name, "[]"))) - set(json.loads(old[name])):
                 db.execute("DELETE FROM prs WHERE url=? AND read_at<?", (url, now - PR_TTL))
         changed = False
         # 已收口的 key 又被拿来写内容，多半是撞名：没同时写 state 就拒绝。补链接、改分组这类整理照旧
@@ -703,7 +723,7 @@ class Store:
                         last = old
                     if last and (last["state"], last["ci"]) != (value[0], value[1]):
                         for task in db.execute("SELECT * FROM tasks").fetchall():
-                            if url in json.loads(task["prs"]):
+                            if url in json.loads(task["prs"]) or url in json.loads(task["waits_for_prs"]):
                                 self._log(db, by, task["space_id"], task["key"], "pr", url, "state",
                                           f"{last['state']} {last['ci']}", f"{value[0]} {value[1]}")
                     db.execute("INSERT OR REPLACE INTO pr_last VALUES(?,?,?)", (url, value[0], value[1]))
@@ -1076,8 +1096,8 @@ class Store:
                 and not c["decisions"] and not c["messages"] and not any(m["loud"] for m in c["mismatches"])
                 and not any(f["waiting"] or f["reply"] == "可能没收到" for f in c["facts"])
                 and not self._his_turn(c)
-                and not (c["ready"] or c["passed"] or c["unknown"])                  # 有结果了，或认不准
-                and not (BARE_WAIT.match(c["stage"]) and not c["waiting_on"].strip() and not c["waits"])}
+                and not ((c["ready"] and not unmet(c)) or c["cleared"] or c["passed"] or c["unknown"])   # 有结果了，或认不准
+                and not (BARE_WAIT.match(c["stage"]) and not c["waiting_on"].strip() and not c["waits"] and not c["pr_waits"])}
 
     def _his_turn(self, card) -> bool:
         return bool(self.his_turn.search(" ".join((card["stage"], card["waiting_on"], card["next"])))
@@ -1093,15 +1113,26 @@ class Store:
             return "unknown"
         return "done" if row["state"] == "closed" else "open" if row["state"] in ("open", "draft") else "unknown"
 
+    def _pr_met(self, db, url) -> bool:
+        """这条链接等到了没有：只有读到过“已合入”才算。pr_last 只记读成功的那次，之后读不到不倒退；合了是终局。"""
+        return bool(db.execute("SELECT 1 FROM pr_last WHERE url=? AND state='merged' UNION SELECT 1 FROM prs WHERE url=? AND state='merged'",
+                               (url, url)).fetchone())
+
+    def _pr_wait(self, db, url) -> dict:
+        met = self._pr_met(db, url)
+        return {"url": url, "met": met, "state": "merged" if met else self._pr(db, url)["state"]}
+
     def _link_waits(self, db, cards):
         """每张没收口的卡在等哪些任务。填了 waits_for 就用它；没填、又写着在等的，从文字里认。
 
         waits：[{key,title,done}]。ready：填的前置全收口了。passed：文字里等的哪一项已经有结果。
         unknown：认不出在等哪件。pr_refs：文字里点名的 PR 链接。blocks：被几件没收口的任务直接等着。
+        pr_waits：waits_for_prs 每一条 {url,met,state}。cleared：填了条件、全到了、waiting_on 也空了。
+        stuck：还挡着它、但 PR 已经合完只差收口的前置任务名。
         """
         by_key, numbers, names = {}, {}, {}
         for card in cards:
-            card.update(waits=[], ready=False, passed=[], unknown=[], pr_refs=[], blocks=0)
+            card.update(waits=[], ready=False, passed=[], unknown=[], pr_refs=[], blocks=0, pr_waits=[], cleared=False, stuck=[], named=[])
             by_key[card["key"]] = card
             names.setdefault(card["title"], set()).add(card["key"])
             names.setdefault(card["key"], set()).add(card["key"])
@@ -1118,13 +1149,21 @@ class Store:
             if card["state"] == "done":
                 continue
             waiting, stage = card["waiting_on"].strip(), card["stage"]
-            if card["waits_for"]:
+            # waiting_on 里点名、板上又认得的 PR 链接（给“挪进 waits_for_prs”的提醒用）
+            mine = [u for found in numbers.values() for u in found] + card["waits_for_prs"]
+            card["named"] = [u for u in mine if u in waiting or re.search(re.escape(pr_name(u)) + r"(?!\d)", waiting)]
+            card["named"] += [u for u in LINK.findall(waiting) if u not in card["named"] and db.execute(
+                "SELECT 1 FROM prs WHERE url=? UNION SELECT 1 FROM tasks WHERE instr(prs,?)>0", (u, json.dumps(u))).fetchone()]
+            if card["waits_for"] or card["waits_for_prs"]:      # 填了条件就只认字段，不再从文字里猜
                 for key in card["waits_for"]:
                     if key in by_key:
                         link(card, key)
                     else:
                         card["unknown"].append(key)
-                card["ready"] = not card["unknown"] and all(w["done"] for w in card["waits"])
+                card["pr_waits"] = [self._pr_wait(db, url) for url in card["waits_for_prs"]]
+                arrived = not card["unknown"] and all(w["done"] for w in card["waits"])
+                card["ready"] = bool(card["waits_for"]) and arrived
+                card["cleared"] = arrived and not unmet(card) and not waiting
                 continue
             note = stage if WAIT_STAGE.match(stage) else ""
             if not (waiting or note):
@@ -1179,15 +1218,22 @@ class Store:
         for card in cards:
             if card["state"] != "done":
                 for wait in card["waits"]:
-                    if by_key[wait["key"]]["state"] != "done":
-                        by_key[wait["key"]]["blocks"] += 1
+                    before = by_key[wait["key"]]
+                    if before["state"] != "done":
+                        before["blocks"] += 1
+                        # 前置的 PR 全合了只差收口：字段里填的和从文字认出的前置都算
+                        if (not wait["done"] and not card["passed"] and before["prs"]      # 文字里点名的号已经有结果的，另有提醒
+                                and all(self._pr_met(db, u) for u in before["prs"])):
+                            card["stuck"].append(before["title"])
 
     def _display_state(self, card) -> str:
         """转圈只留给真在做的：在等的、说做完了的、绑的会话全停了的都不转。"""
         if card["state"] != "active":
             return card["state"]
         waiting, stage = card["waiting_on"].strip(), card["stage"]
-        if card["ready"]:           # 前置都收口了：写着在等的画停着；还有外部的事照旧画在等
+        if unmet(card):
+            return "waiting"
+        if card["ready"] or card["cleared"]:           # 等的都到了：写着在等的画停着；还有外部的事照旧画在等
             if waiting:
                 return "waiting"
             if not stage or WAIT_STAGE.match(stage):
@@ -1219,10 +1265,13 @@ class Store:
                     stack += pre[at]
             reach[key] = seen
         linked = {k for k in live if pre[k]} | {p for refs in pre.values() for p in refs}
+        linked |= {k for k, c in live.items() if c["cleared"] and c["state"] != "paused"}      # 解开的没有连线也进第一列
 
         def waits_outside(card):
+            if unmet(card):
+                return True
             waiting = card["waiting_on"].strip() or WAIT_STAGE.match(card["stage"])
-            return bool(waiting) and not (card["ready"] and not card["waiting_on"].strip())
+            return bool(waiting) and not card["cleared"] and not (card["ready"] and not card["waiting_on"].strip())
 
         outside = [k for k in live if not pre[k] and waits_outside(live[k])]
         columns, placed, where = [], set(), {}
@@ -1268,7 +1317,8 @@ class Store:
             group["total"] += 1
             group["done"] += card["state"] == "done"
             needs = (card["decisions"] or card["mismatches"] or any(m["unseen_overdue"] for m in card["messages"])
-                     or card["ready"] or card["passed"] or card["unknown"] or self._his_turn(card)
+                     or (card["ready"] and not card["waits_for_prs"]) or (card["cleared"] and card["state"] != "paused")      # 搁置的不因为解开就提上来
+                     or card["passed"] or card["unknown"] or self._his_turn(card)
                      or any(f["waiting"] for f in card["facts"]))
             if card["state"] in ("planned", "paused") and not needs:
                 queued.append(card)
@@ -1426,6 +1476,9 @@ class Store:
                 value = self._decision(db, row["id"])
                 out["decisions"].append({k: value[k] for k in ("id", "space", "task", "question", "status_text")})
             spaces, homeless = self._board(db)
+            out["ready"] = [{"space": s["name"], "key": c["key"], "title": c["title"]}      # 解开了、还没人动的
+                            for ident, s in spaces.items() if only is None or ident == only
+                            for c in s["cards"] if c["cleared"] and c["state"] != "paused"]
             out["spaces"] = [{**{k: spaces[r["id"]][k] for k in ("name", "intro", "project_dir", "owner")}} for r in db.execute(
                 "SELECT id FROM spaces WHERE (? IS NULL OR id=?) ORDER BY name", args)]
             if space:       # 只在看一个空间时列：哪些 key 用过了
@@ -1446,11 +1499,11 @@ class Store:
         stage, wait = card["stage"], card["waiting_on"].strip()
         waiting = WAIT_STAGE.match(stage)
         yield from self._wait_checks(card)
-        unfinished = card["waits_for"] and open_waits(card)
+        unfinished = (card["waits_for"] and open_waits(card)) or unmet(card)
         if DONE_STAGE.match(stage) and not wait:
             yield "", "stage_done", ("短进度写着做完了，卡却没收口，两样只能留一个："
                                     "做完了写 state=done，没做完就改短进度")
-        if BARE_WAIT.match(stage) and not wait and not card["waits"]:
+        if BARE_WAIT.match(stage) and not wait and not card["waits"] and not card["waits_for_prs"]:
             yield "", "stage_bare_wait", "短进度只写了在等，没说等什么：写进短进度或 waiting_on"
         if (wait or unfinished) and DOING_STAGE.match(stage) and not waiting:
             yield "", "stale_wait", "短进度写着在做，却还记着在等：不等了就清掉 waiting_on 或 waits_for"
@@ -1458,7 +1511,7 @@ class Store:
         if stopped and not any(m["kind"] == "ended" for m in card["mismatches"]):
             yield stopped, "hanging", f"还挂着已停的会话 {stopped}：用 remove_sessions 拿掉，或换成在做的会话"
         prs = card["pr_facts"]
-        if prs and not wait and not waiting and not card["waits"] and all(p["state"] in ("merged", "closed") for p in prs):
+        if prs and not wait and not waiting and not card["waits"] and not card["pr_waits"] and all(p["state"] in ("merged", "closed") for p in prs):
             # 合了之后又写过这张卡，就当写的人知道了：后面还有下一个 PR 的任务不追着催
             ended = db.execute("SELECT MAX(at) FROM changes WHERE space_id=? AND task=? AND kind='pr'"
                                " AND (new LIKE 'merged%' OR new LIKE 'closed%')"    # 合了之后只是 CI 变了不算
@@ -1468,13 +1521,28 @@ class Store:
 
     def _wait_checks(self, card):
         """等的事有结果了，或认不出在等哪件。排着队的卡也查。"""
-        if card["ready"]:
-            done = "、".join(f"「{w['title']}」" for w in card["waits"])
-            yield "", "waits_done", (f"前置都收口了（{done}）：用 remove_waits_for 拿掉，短进度改成现在在做什么"
-                                     + ("；waiting_on 里的外部事项还在就留着" if card["waiting_on"].strip() else ""))
+        stale = f"（短进度还写着“{card['stage']}”）" if WAIT_STAGE.match(card["stage"]) else ""
+        kept = "；waiting_on 里的外部事项还在就留着" if card["waiting_on"].strip() else ""
+        titles = [f"「{w['title']}」" for w in card["waits"]]
+        if card["waits_for_prs"]:
+            if not unmet(card) and not card["unknown"] and all(w["done"] for w in card["waits"]):
+                done = "、".join(titles + [f"{pr_name(p['url'])} 已合入" for p in card["pr_waits"]])
+                yield "", "waits_done", (f"等的都到了（{done}）：用 remove_waits_for_prs、remove_waits_for 拿掉，"
+                                         f"短进度改成现在在做什么{stale}{kept}")
+        elif card["ready"]:
+            yield "", "waits_done", (f"前置都收口了（{'、'.join(titles)}）：用 remove_waits_for 拿掉，短进度改成现在在做什么{stale}{kept}")
         elif card["passed"]:
             yield "", "waits_done", (f"文字里等的已经有结果（{'、'.join(card['passed'])}）：改短进度和 waiting_on；"
                                      "还在等板上的任务就用 waits_for 写")
+        closed = [pr_name(p["url"]) for p in card["pr_waits"] if p["state"] == "closed"]
+        if closed:
+            yield "", "wait_closed", f"等的 PR {'、'.join(closed)} 关掉了、没合：重看还等不等"
+        for title in card["stuck"]:
+            yield "", "wait_stuck", f"前置「{title}」的 PR 都合了，卡还没收口：让负责它的收口，不然这里一直被挡着"
+        # 在等合入却写成了话：挪进字段才会自己解开
+        if card["named"] and MERGE_WAIT.search(card["waiting_on"]) and not card["passed"] and not card["unknown"]:
+            yield "", "wait_move", (f"waiting_on 里点名了 PR（{'、'.join(map(pr_name, dict.fromkeys(card['named'])))}）：记到 waits_for_prs、"
+                                    "从话里拿掉，合入后会自己解开")
         if card["unknown"]:
             yield "", "wait_unknown", (f"认不出在等哪件（{'、'.join(card['unknown'])}）：板上的任务用 waits_for 填它的 key，"
                                        "并改掉原来的说法；外部的事在 waiting_on 里写清是谁、什么事")
@@ -1558,7 +1626,8 @@ class Store:
     def prs(self):
         """prs：每轮要刷新的（未收口任务的）；unread：绑了还没读过的，含收口任务的。"""
         with self._db(False) as db:
-            rows = [(r["state"], json.loads(r["prs"])) for r in db.execute("SELECT state,prs FROM tasks")]
+            rows = [(r["state"], json.loads(r["prs"]) + json.loads(r["waits_for_prs"]))
+                    for r in db.execute("SELECT state,prs,waits_for_prs FROM tasks")]
             read = {r["url"] for r in db.execute("SELECT url FROM prs")}
             named = {u for s in self._board(db)[0].values() for c in s["cards"] for u in c["pr_refs"]}
             return {"prs": sorted(named | {u for state, urls in rows if state != "done" for u in urls}),

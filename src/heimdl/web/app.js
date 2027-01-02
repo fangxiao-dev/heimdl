@@ -622,23 +622,36 @@ const toggle = (set, key) => () => { set.has(key) ? set.delete(key) : set.add(ke
 const waitLabel = (t) => { const w = waitText(t); return w && (/^(等|wait(ing)?\b)/i.test(w) || !t.waiting_on ? w : tx('ui.waitingFor', { what: w })); };
 /* ---------- 在等谁 ---------- */
 const openWaits = (t) => (t.waits || []).filter((w) => !w.done);
-/* 有结果的那句话；没有结果为 ''。还在转圈（接着做了）的不算 */
-const waitResult = (t) => (t.display_state === 'running' ? '' : t.ready ? tx('ui.ready') : (t.passed || []).join(tx('ui.list')));
-const outside = (t) => ((t.waits_for || []).length && t.waiting_on ? waitText(t) : '');      // 填了前置任务时，waiting_on 是另外的事
+/* 还没合入的等待链接。nodes 为真时给带链接的节点，否则给一句话；没有就是空 */
+const openLinks = (t) => (t.pr_waits || []).filter((p) => !p.met);
+const linkNote = (p) => (p.state === 'closed' ? tx('ui.closedUnmerged') : p.state === 'unreadable' || p.state === 'unread' ? tx('ui.unreadNote') : '');
+function linkWaits(t, nodes) {
+  const list = openLinks(t); if (!list.length) return nodes ? null : '';
+  /* 句子里的链接不带外链箭头 */
+  const link = (p) => (safeUrl(p.url) ? h('a', { class: 'who', href: safeUrl(p.url), target: '_blank', rel: 'noopener noreferrer', 'data-focus': 'pw:' + t.key + ':' + p.url }, prNum(p.url)) : prNum(p.url));
+  const items = list.map((p, i) => [i > 0 ? tx('ui.list') : '', nodes ? link(p) : prNum(p.url), linkNote(p)]);
+  return nodes ? h('span', null, tx('ui.mergeList'), items) : tx('ui.mergeList') + items.map((x) => x.join('')).join('');
+}
+/* 填了条件字段（前置任务或等 PR）时，waiting_on 是另外的事 */
+const checked = (t) => (t.waits_for || []).length || (t.waits_for_prs || []).length;
+/* 有结果的那句话；没有结果为 ''。还在转圈（接着做了）的、还有 PR 没合的不算 */
+const waitResult = (t) => (t.display_state === 'running' || openLinks(t).length ? '' : (t.waits_for_prs || []).length ? (t.cleared ? tx('ui.cleared') : '') : t.ready ? tx('ui.ready') : (t.passed || []).join(tx('ui.list')));
+const outside = (t) => (checked(t) && t.waiting_on ? waitText(t) : '');
 /* 有结果之后还剩什么在等：别的任务、外部的事；文字里认的、认不全时照抄原话 */
-const leftover = (t) => (openWaits(t).length ? outside(t) : (t.waits_for || []).length ? outside(t) : waitLabel(t));
+const leftover = (t) => (openWaits(t).length || checked(t) ? outside(t) : waitLabel(t));
 function whoText(t) {
-  const names = openWaits(t).map((w) => w.title).join(tx('ui.list'));
-  const still = names ? tx('ui.waitingFor', { what: [names, outside(t)].filter(Boolean).join(tx('ui.comma')) }) : '';
+  const names = openWaits(t).map((w) => w.title).join(tx('ui.list')), links = linkWaits(t);
+  const named = names ? tx('ui.waitingFor', { what: [names, outside(t)].filter(Boolean).join(tx('ui.comma')) }) : '';
+  const still = [named, links, !names && links ? outside(t) : ''].filter(Boolean).join(tx('ui.comma'));
   if (waitResult(t)) return [waitResult(t), still || leftover(t)].filter(Boolean).join(tx('ui.comma'));
   return still || waitLabel(t);
 }
 /* 任务名可点；没有前置任务、也没有结果时返回 null，照旧用短进度 */
 function whoNode(t, spaceName) {
-  const result = waitResult(t), list = openWaits(t), other = outside(t);
-  if (!list.length) return result ? h('span', null, [result, leftover(t)].filter(Boolean).join(tx('ui.comma'))) : null;
-  return h('span', null, result && result + tx('ui.comma'), tx('ui.waitingPrefix'), list.map((w, i) => [i > 0 && tx('ui.list'), h('button', { class: 'who', type: 'button', 'data-focus': 'who:' + t.key + ':' + w.key, onclick: () => go({ space: spaceName, task: w.key }) }, w.title)]),
-    other && h('span', { class: 'ext' }, tx('ui.comma') + other));
+  const result = waitResult(t), list = openWaits(t), other = outside(t), links = linkWaits(t, true);
+  if (!list.length && !links) return result ? h('span', null, [result, leftover(t)].filter(Boolean).join(tx('ui.comma'))) : null;
+  return h('span', null, result && result + tx('ui.comma'), list.length > 0 && [tx('ui.waitingPrefix'), list.map((w, i) => [i > 0 && tx('ui.list'), h('button', { class: 'who', type: 'button', 'data-focus': 'who:' + t.key + ':' + w.key, onclick: () => go({ space: spaceName, task: w.key }) }, w.title)])],
+    list.length > 0 && links && tx('ui.comma'), links, other && h('span', { class: 'ext' }, tx('ui.comma') + other));
 }
 const recentOf = (t, spaceName) => (mem.recent[spaceName + '\u0001' + t.key] || []).filter((d) => !(t.decisions || []).some((x) => x.id === d.id));
 /* “已处理”回音：一两条直接摆出来，三条起收成一行 */
@@ -706,7 +719,7 @@ function taskRow(t, spaceName, shared) {
 }
 /* 只比行里看得见的东西：会话心跳每半分钟变一次读取时间，不能因此把正在打字的框换掉 */
 function rowSig(t, spaceName, shared) {
-  return JSON.stringify([t.title, t.state, t.display_state, t.status, t.stage, t.next, waitText(t), t.waits_for, t.prs, prSig(t), t.waits, t.ready, t.passed, t.blocks, t.decisions, t.mismatches, shared.map((m) => [m.text, isLoud(m)]),
+  return JSON.stringify([t.title, t.state, t.display_state, t.status, t.stage, t.next, waitText(t), t.waits_for, t.prs, prSig(t), t.waits, t.pr_waits, t.cleared, t.ready, t.passed, t.blocks, t.decisions, t.mismatches, shared.map((m) => [m.text, isLoud(m)]),
     t.facts.map((f) => (lostFact(f) || f.state === 'unreadable' || f.state === 'failed') && [f.name, f.link, sessText(f), f.reply, lostFact(f) && fmtTime(f.read_at)]),
     (t.messages || []).filter((m) => m.unseen_overdue).map((m) => [m.id, m.text, mem.copied[m.id] ? 1 : 0]), mem.peek.has(tkey(spaceName, t.key)),
     isNew(tkey(spaceName, t.key), t.seq), recentOf(t, spaceName), mem.echoOpen.has(spaceName + '/' + t.key), decSig(t.decisions)]);
@@ -750,10 +763,11 @@ function waitSummary(list, targets) {
     .map(([label, test]) => [label, list.filter((t) => openPrs(t).some(test)).length]).filter((x) => x[1]);
   return what.concat(bad.map((x) => x.join(' '))).join(' · ');
 }
+const headless = (text) => { const lead = tx('ui.headPrefix'); return lead && text.startsWith(lead) ? text.slice(lead.length) : text; };
 function waitsHead(space, group, list, targets) {
   const key = space + '\u0001' + group, open = mem.waitOpen.has(key);
   return h('div', { class: 'waits' }, h('button', { class: 'qsum', type: 'button', 'aria-expanded': String(open), 'data-focus': 'waits:' + group, onclick: toggle(mem.waitOpen, key) },
-    h('b', null, tx('ui.waitingCount', { n: list.length })), h('span', null, waitSummary(list, targets)),
+    h('b', null, tx('ui.waitingCount', { n: list.length })), h('span', null, headless(waitSummary(list, targets))),
     !open && list.some((t) => isNew(tkey(space, t.key), t.seq)) && newDot(),
     h('span', { class: 'chev', 'aria-hidden': 'true' })));
 }
@@ -773,14 +787,14 @@ function depNode(t, space, shared, G) {
   /* “等谁”照图里的线写，和画出来的一一对应；有结果的那句、外部的事跟在后面 */
   const before = G.edges.filter(([, c]) => c === t.key).map(([p]) => p), titles = new Map(S.space[space].tasks.map((x) => [x.key, x.title]));
   const name = (p) => h('button', { class: 'who', type: 'button', 'data-focus': 'who:' + t.key + ':' + p, onclick: () => go({ space, task: p }) }, titles.get(p));
-  const more = [waitResult(t), outside(t)].filter(Boolean);      // 板外的事画不出线，不能跟着任务名一起被截掉
+  const more = [waitResult(t), linkWaits(t, true), outside(t)].filter(Boolean);      // 板外的事画不出线，不能跟着任务名一起被截掉
   let side;
   if (!before.length) side = whoNode(t, space) || (t.stage || '').trim() || waitLabel(t);
   else if (!WIDE.matches) side = h('span', null, tx('ui.waitingPrefix'), before.map((p, i) => [i > 0 && tx('ui.list'), name(p)]), more.map((x) => h('span', { class: 'ext' }, tx('ui.comma') + x)));
   const short = before.length && WIDE.matches ? [      // 有连线时只占一行；全部名字在任务详情里
     h('div', { class: 'nr one', title: tx('ui.waitingFor', { what: before.map((p) => titles.get(p)).join(tx('ui.list')) }) }, h('span', null, tx('ui.waitingPrefix').trim()), name(before[0]),
       before.length > 1 && h('span', { class: 'gap' }, tx('ui.ellipsis')), before.length > 1 && h('button', { class: 'who n', type: 'button', 'data-focus': 'more:' + t.key, 'aria-label': tx('ui.seeAllWaits', { n: before.length, title: t.title }), onclick: () => go({ space, task: t.key }) }, tx('ui.moreWaits', { n: before.length, more: before.length - 1 }))),
-    more.length > 0 && h('div', { class: 'nr ext' }, more.join(tx('ui.comma')))] : null;
+    more.length > 0 && h('div', { class: 'nr ext' }, more.map((x, i) => [i > 0 && tx('ui.comma'), x]))] : null;
   return h('div', { class: 'node' + (held || t.state === 'paused' ? ' held' : ''), 'data-node': t.key, tabindex: '0', role: 'group', 'aria-label': t.title, 'data-focus': 'node:' + t.key },
     h('div', { class: 'nh' }, stIcon(kind), h('button', { class: 'tt', type: 'button', 'data-focus': 'row:' + t.key, onclick: () => go({ space, task: t.key }) }, t.title),
       isNew(tkey(space, t.key), t.seq) && newDot()),
@@ -794,7 +808,7 @@ function depNode(t, space, shared, G) {
     st.late.map((m) => h('div', { class: 'late' }, h('p', { class: 'say' }, m.text), stateNodes(m))),
     st.lost.map(factLine), mmNode(st.card));
 }
-const depSig = (t, space, shared, G) => JSON.stringify([t.title, t.state, t.display_state, t.stage, waitText(t), t.waits, t.waits_for, t.ready, t.passed, t.unknown, t.blocks, t.group,
+const depSig = (t, space, shared, G) => JSON.stringify([t.title, t.state, t.display_state, t.stage, waitText(t), t.waits, t.pr_waits, t.cleared, t.waits_for, t.ready, t.passed, t.unknown, t.blocks, t.group,
   prSig(t), (t.decisions || []).map((d) => d.status), (t.messages || []).filter((m) => m.unseen_overdue).map((m) => [m.id, mem.copied[m.id] ? 1 : 0]), t.mismatches, shared.map((m) => [m.text, isLoud(m)]), t.facts.filter(lostFact).map((f) => [f.name, f.reply]),
   G.held[t.key], G.loops.includes(t.key), isNew(tkey(space, t.key), t.seq), WIDE.matches]);
 /* 从一张卡沿着线能走到的全部卡 */
@@ -1158,10 +1172,11 @@ function buildDrawer(r, t) {
   const doneList = (t.decisions || []).filter((d) => d.status === 'processed').sort((a, b) => (b.done_at || 0) - (a.done_at || 0));
   if (live.length) root.append(h('div', { class: 'stack' }, live.map((d) => decBlock(d, 'detail'))));
   const wait = whoNode(t, r.space) || waitText(t), mark = (c) => h('i', { 'aria-hidden': 'true' }, c);
-  if (t.status || t.next || wait) root.append(h('div', { class: 'now' },
+  if (t.status || t.next || wait || t.needed_for) root.append(h('div', { class: 'now' },
     t.status && h('p', { class: 'ns' }, sr(tx('ui.now')), t.status),
     t.next && h('p', { class: 'nn' }, mark('→'), sr(tx('ui.next')), h('span', null, t.next)),
-    wait && h('p', { class: 'nw' }, h('i', { 'aria-hidden': 'true' }, icon('hourglass')), sr(tx('ui.waitsOn')), h('span', null, wait))));
+    wait && h('p', { class: 'nw' }, h('i', { 'aria-hidden': 'true' }, icon('hourglass')), sr(tx('ui.waitsOn')), h('span', null, wait)),
+    t.needed_for && h('p', { class: 'nf' }, tx('ui.neededFor', { what: t.needed_for }))));
   const rel = (t.related_tasks || []).filter((o) => !openWaits(t).some((w) => w.key === o.key));      // “在等”里点过名的不重复
   /* 点名的 PR 合了、任务还没收口的前置：“在等”不列，依赖图上还画着线，这里要点得到 */
   for (const w of t.waits || []) if (w.done && !rel.some((o) => o.key === w.key) && ((S.space[r.space] || {}).tasks || []).some((x) => x.key === w.key && x.state !== 'done')) rel.push(w);

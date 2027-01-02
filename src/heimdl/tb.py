@@ -62,11 +62,11 @@ def build() -> argparse.ArgumentParser:
     command("changes", "某个游标之后的变化").add_argument("--since", type=int, default=0)
     command("update", "用 JSON 建或改（参数或 - 从标准输入读）", "json")
     task = command("task", "建或改一个任务", "space", "key")
-    for flag in ("title", "status", "next", "waiting-on", "state"):
+    for flag in ("title", "status", "next", "waiting-on", "state", "needed-for"):
         task.add_argument(f"--{flag}")
     task.add_argument("--group", help="组名；传空串拿出来")
     task.add_argument("--stage", help="短进度，任务行右侧一句话，最多 12 个字；传空串清掉")
-    for flag in ("session", "pr", "related", "waits-for"):
+    for flag in ("session", "pr", "related", "waits-for", "waits-for-pr"):
         task.add_argument(f"--{flag}", action="append", help="整体替换，可重复")
         task.add_argument(f"--add-{flag}", action="append", help="只加这一项")
         task.add_argument(f"--remove-{flag}", action="append", help="只减这一项")
@@ -113,7 +113,9 @@ def run(a) -> dict:
                   "state": a.state, "group": a.group, "stage": a.stage, "sessions": a.session, "prs": a.pr, "related": a.related,
                   "add_sessions": a.add_session, "remove_sessions": a.remove_session, "add_prs": a.add_pr,
                   "remove_prs": a.remove_pr, "add_related": a.add_related, "remove_related": a.remove_related,
-                  "waits_for": a.waits_for, "add_waits_for": a.add_waits_for, "remove_waits_for": a.remove_waits_for}
+                  "waits_for": a.waits_for, "add_waits_for": a.add_waits_for, "remove_waits_for": a.remove_waits_for,
+                  "needed_for": a.needed_for, "waits_for_prs": a.waits_for_pr, "add_waits_for_prs": a.add_waits_for_pr,
+                  "remove_waits_for_prs": a.remove_waits_for_pr}
         item = {k: v for k, v in fields.items() if v is not None}
         return call(a.url, "/api/update", {"by": a.by, "space": a.space, "tasks": [item]})
     if a.command == "ask":
