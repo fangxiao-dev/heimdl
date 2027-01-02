@@ -6,7 +6,7 @@
 会话按 local_… 认（重启不变，背后的 sessionId 会换）。
 
 这个文件还有别的工具按路径单独加载（派活队列的桌面收件适配），所以只用标准库，不引用本项目别的模块，
-不改 sys.path；改 app_dirs、registry、listed 的参数或返回值，要一起改那边。
+不改 sys.path；改 app_dirs、registry、listed、subagents 的参数或返回值，要一起改那边。
 """
 from __future__ import annotations
 
@@ -14,9 +14,13 @@ import json
 import os
 import re
 import sys
+import time
+from datetime import datetime
 from pathlib import Path
 
 ID = re.compile(r"local_[0-9A-Za-z_-]+")      # 拿去拼文件名，通配符和路径分隔符不能混进来
+QUIET = 30 * 60     # 没结束标记的子代理多久没写算停了：正常跑完的 5685 次里，单次最长静默超过它的只有 19 次
+TAIL = 1024 * 1024
 
 
 def app_dirs() -> list[Path]:
@@ -147,3 +151,43 @@ def transcript(home, session: str) -> Path | None:
     """这个 sessionId 的会话记录；换过工作目录的有几份，取最后写的那份。"""
     found = list((Path(home) / "projects").glob(f"*/{session}.jsonl")) if session else []
     return max(found, key=lambda p: p.stat().st_mtime) if found else None
+
+
+def _said_at(log: Path) -> float:
+    """记录里最后一条对话行的时间；读不出为 0。"""
+    with log.open("rb") as stream:
+        stream.seek(max(0, log.stat().st_size - TAIL))
+        lines = stream.read().split(b"\n")
+    for line in reversed(lines):
+        try:
+            row = json.loads(line)
+            if row["type"] in ("user", "assistant"):
+                return datetime.fromisoformat(row["timestamp"].replace("Z", "+00:00")).timestamp()
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
+    return 0
+
+
+def subagents(home, registration: dict) -> int:
+    """跑着的这个会话名下还有几个子代理在干活。读不出的不算。
+
+    子代理跑在主控进程里，所以只看这个进程起来之后写过的。先认结束标记（元数据里的 finished、
+    stoppedByUser、stoppedForCopy，续跑时会清掉）；进程被掐断的会留不下标记，再看最后一条记录的时间。
+    """
+    session = registration.get("sessionId")
+    if not session:
+        return 0
+    started = registration.get("startedAt")
+    since = max(time.time() - QUIET, started / 1000 if isinstance(started, (int, float)) else 0)
+    count = 0
+    for log in (Path(home) / "projects").glob(f"*/{session}/subagents/agent-*.jsonl"):
+        try:
+            if log.stat().st_mtime < since:         # 文件时间只会比最后一条记录晚，先用它筛掉绝大多数
+                continue
+            meta = json.loads(log.with_suffix(".meta.json").read_text(encoding="utf-8"))
+            if meta.get("finished") or meta.get("stoppedByUser") or meta.get("stoppedForCopy"):
+                continue
+            count += _said_at(log) >= since
+        except (OSError, ValueError, AttributeError):
+            continue
+    return count
