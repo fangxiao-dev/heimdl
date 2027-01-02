@@ -3495,6 +3495,139 @@ class ChatLinks(Base):
         self.assertEqual(told, {"asked", "you", "owner", "plain"})      # 给负责人的提醒照旧
 
 
+class Tidy(Base):
+    """人在页面上收拾看板：归档、放回、删掉没主的会话记录。主控写的内容不改。"""
+    HOUR = 3600
+
+    def setUp(self):
+        super().setUp()
+        self.clock = Clock()
+        self.store = Store(self.db, self.clock)
+        self.store.update("p", "甲", intro="一摊事", tasks=[{"key": "a", "title": "一件"}, {"key": "b", "title": "另一件", "waits_for": ["a"]}])
+        self.store.update("p", "乙", intro="另一摊", tasks=[{"key": "z", "title": "别处"}])
+
+    def keys(self, space="甲"):
+        return [t["key"] for t in self.store.space(space)["tasks"]]
+
+    def names(self):
+        return sorted(s["name"] for s in self.store.spaces()["spaces"])
+
+    def session(self, name, state="done", question="", **more):
+        self.store.report_sessions("host", [{"name": name, "state": state, "question": question, "updated_at": self.clock.t, **more}])
+
+    def unassigned(self):
+        return [f["name"] for f in self.store.spaces()["unassigned"]]
+
+    def test_archiving_hides_from_the_page_and_changes_nothing_the_agents_wrote(self):
+        before = self.store.task("甲", "a")
+        self.assertEqual([x["key"] for x in self.store.archive("user", "甲", "a")["archived"]], ["a"])
+        self.assertEqual(self.keys(), ["b"])
+        view = self.store.space("甲")
+        self.assertEqual(([k for g in view["groups"] for k in g["tasks"]], view["graph"]["edges"]), (["b"], []))
+        self.assertEqual(next(s for s in self.store.spaces()["spaces"] if s["name"] == "甲")["task_count"], 1)
+        after = self.store.task("甲", "a")
+        self.assertEqual((after.pop("archived"), after), (True, before))
+        brief = {(t["space"], t["key"]): t.get("archived", False) for t in self.store.brief()["tasks"]}
+        self.assertEqual((brief[("甲", "a")], brief[("甲", "b")]), (True, False))
+        self.store.update("p", "甲", tasks=[{"key": "a", "status": "又有进展"}])
+        self.assertEqual(self.keys(), ["b"])       # 普通进展不让它回来
+        self.assertEqual(self.store.unarchive("user", "甲", "a")["archived"], [])
+        self.assertEqual(sorted(self.keys()), ["a", "b"])
+
+    def test_a_space_can_be_put_away_and_brought_back(self):
+        self.store.archive("user", "乙")
+        self.assertEqual(self.names(), ["甲"])
+        self.assertEqual([(x["kind"], x["space"], x["title"]) for x in self.store.spaces()["archived"]], [("space", "乙", "乙")])
+        self.assertTrue(self.store.space("乙")["archived"])
+        self.assertTrue(next(s for s in self.store.brief()["spaces"] if s["name"] == "乙")["archived"])
+        self.store.unarchive("user", "乙")
+        self.assertEqual(self.names(), ["乙", "甲"])
+
+    def test_nothing_with_an_open_question_can_be_put_away(self):
+        ident = self.store.ask("p", "甲", "选哪个？", task="a")["id"]
+        for args in (("甲", "a"), ("甲",)):
+            with self.subTest(args), self.assertRaisesRegex(ValueError, "要你定"):
+                self.store.archive("user", *args)
+        self.store.archive("user", "甲", "b")        # 别的卡不受影响
+        self.store.ask("p", "乙", "空间自己的事？")
+        with self.assertRaisesRegex(ValueError, "要你定"):
+            self.store.archive("user", "乙")
+        self.store.answer("user", ident, note="好")
+        self.store.archive("user", "甲", "a")
+
+    def test_a_new_question_brings_it_back_for_good(self):
+        self.store.archive("user", "甲", "a")
+        self.store.archive("user", "甲", "b")
+        self.store.archive("user", "甲")
+        ident = self.store.ask("p", "甲", "还做不做？", task="a")["id"]
+        self.assertEqual((self.names(), self.keys()), (["乙", "甲"], ["a"]))      # 只有问到的那张和它的空间回来
+        self.store.answer("user", ident, note="做")
+        self.assertEqual(self.keys(), ["a"])
+
+    def test_deleting_an_orphan_lasts_until_it_says_something_new(self):
+        self.session("孤儿", question="要合吗？")
+        self.assertEqual(self.unassigned(), ["孤儿"])
+        self.assertTrue(self.store.dismiss("user", "孤儿")["hidden"])
+        self.assertEqual(self.unassigned(), [])
+        self.assertEqual([m for m in self.store.brief()["mismatches"] if m.get("session") == "孤儿"], [])
+        self.clock.t += 60
+        self.session("孤儿", question="要合吗？")
+        self.assertEqual(self.unassigned(), [])          # 同一句话重报不算新的
+        self.session("孤儿", question="还有一件？")
+        self.assertEqual(self.unassigned(), ["孤儿"])
+
+    def test_undoing_a_delete_keeps_it_until_it_changes(self):
+        self.session("孤儿", question="要合吗？")
+        self.store.dismiss("user", "孤儿")
+        self.clock.t += 25 * self.HOUR
+        self.session("孤儿", question="要合吗？")
+        self.assertFalse(self.store.restore("user", "孤儿")["hidden"])
+        self.assertEqual(self.unassigned(), ["孤儿"])
+
+    def test_only_an_orphan_that_stopped_can_be_deleted(self):
+        self.store.update("p", "甲", tasks=[{"key": "a", "sessions": ["有主"]}])
+        self.session("有主")
+        self.session("在跑", state="running")
+        self.session("主控", state="running")
+        self.store.claim("主控", "主控", "乙")
+        for name, word in (("有主", "不能删"), ("主控", "不能删"), ("在跑", "还在跑")):
+            with self.subTest(name), self.assertRaisesRegex(ValueError, word):
+                self.store.dismiss("user", name)
+        flags = {f["name"]: f["deletable"] for s in [self.store.space("甲"), self.store.space("乙")] for f in s["unassigned"]}
+        flags.update({f["name"]: f["deletable"] for f in self.store.spaces()["unassigned"]})
+        self.assertEqual(flags, {"在跑": False, "主控": False})
+
+    def test_left_alone_it_goes_after_a_day_of_asking_or_an_hour_unreadable(self):
+        def report():
+            self.session("问着", question="要合吗？")
+            self.session("在跑", state="running")
+
+        report()
+        self.clock.t += 23 * self.HOUR
+        report()
+        self.assertEqual(sorted(self.unassigned()), ["在跑", "问着"])
+        self.clock.t += 2 * self.HOUR
+        report()
+        self.assertEqual(self.unassigned(), ["在跑"])         # 在跑的不清
+        self.session("问着", question="换了一句？")
+        self.assertEqual(sorted(self.unassigned()), ["在跑", "问着"])      # 一变就回来，重新计时
+        since = next(f for f in self.store.spaces()["unassigned"] if f["name"] == "问着")["since"]
+        self.assertEqual(since, self.clock.t)
+        self.session("读不到", state="running")
+        self.session("读不到", state="unreadable", error="读不了")
+        self.assertIn("读不到", self.unassigned())
+        self.clock.t += self.HOUR + 1
+        self.session("读不到", state="unreadable", error="读不了")
+        self.assertNotIn("读不到", self.unassigned())
+
+    def test_an_old_database_opens_and_has_nothing_put_away(self):
+        db = sqlite3.connect(self.db)
+        db.executescript("DROP TABLE user_archive; DROP TABLE user_dismissed;")
+        db.close()
+        self.store = Store(self.db, self.clock)
+        self.assertEqual((self.store.spaces()["archived"], sorted(self.keys())), ([], ["a", "b"]))
+
+
 class Graph(Base):
     """依赖视图的分层：由核心算，页面只画。"""
     def setUp(self):

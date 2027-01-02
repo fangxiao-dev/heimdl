@@ -119,18 +119,19 @@ function route() {
   const seg = location.hash.replace(/^#/, '').split('/').filter(Boolean).map(decodeURIComponent);
   const r = { space: null, task: null };
   if (seg[0] === 's' && seg[1]) { r.space = seg[1]; if (seg[2] === 't' && seg[3]) r.task = seg[3]; }
+  r.archived = seg[seg.length - 1] === 'archived' && (seg.length === 1 || (seg[0] === 's' && seg.length === 3));      // 归档抽屉开在哪一页上
   return r;
 }
-const hrefOf = (r) => '#/' + (r.space ? 's/' + enc(r.space) + (r.task ? '/t/' + enc(r.task) : '') : '');
+const hrefOf = (r) => '#/' + (r.space ? 's/' + enc(r.space) + (r.task ? '/t/' + enc(r.task) : '') : '') + (r.archived ? (r.space ? '/' : '') + 'archived' : '');
 const depth = () => (history.state && history.state.d) || 0;
 function go(r) { history.pushState({ d: depth() + 1 }, '', hrefOf(r)); onRoute(); }
 function up() {
   const r = route();
   if (depth() > 0) { history.back(); return; }
-  history.replaceState({ d: 0 }, '', hrefOf(r.task ? { ...r, task: null } : { space: null, task: null }));
+  history.replaceState({ d: 0 }, '', hrefOf(r.task || r.archived ? { ...r, task: null, archived: false } : { space: null, task: null }));
   onRoute();
 }
-function onRoute() { tipHide(); render(); refresh(); }
+function onRoute() { tipHide(); menuHide(); render(); refresh(); }
 
 /* ---------- 接口 ---------- */
 class ApiError extends Error { constructor(msg, status) { super(msg); this.status = status; } }
@@ -364,11 +365,7 @@ function sessText(f) {
   if (waiting) return (f.state === 'running' ? tx('ui.waitingRunning') : tx('ses.waiting')) + (f.updated_at ? ' ' + tx('ui.minutes', { n: minsAgo(f.updated_at) }) : '');
   return SES_TEXT[f.state] || '';
 }
-function factLine(f) {
-  const name = safeUrl(f.link) ? linkOr(tx('session.name', { name: f.name }), f.link) : h('span', null, tx('session.name', { name: f.name }));
-  return h('div', { class: 'fl' + (f.reply === tx('core.replyLost') ? ' warn' : f.state === 'unreadable' ? ' dim' : '') },
-    dots([name, sessText(f), f.read_at ? tx('ui.readAt', { time: fmtTime(f.read_at) }) : null, f.reply]));
-}
+const factLine = (f) => h('div', { class: 'fl' }, sessRow(f));      // 任务行里的会话：和别处同一种画法
 const prNum = (u) => { const m = /\/(\d+)\/?(?:[?#].*)?$/.exec(String(u)); return m ? '#' + m[1] : String(u).replace(/^https?:\/\//, '').slice(0, 30); };
 function prLine(p) {
   const bits = [PR_TEXT[p.state] || null];
@@ -410,8 +407,12 @@ function sessRow(f) {
   const kind = f.waiting && f.state !== 'failed' && f.state !== 'done' ? 'waiting' : f.state;
   const state = sessText(f);
   return h('div', { class: 'lr' }, sdot(kind),
-    h('span', { class: 'l' }, name, state && ' · ' + state, f.doing && tx('ui.doing') + f.doing.map((t) => tx('ui.quoted', { text: t })).join(tx('ui.list')), f.reply && h('span', { class: 'reply' + (f.reply === tx('core.replyLost') ? ' warn' : '') }, f.reply)),
-    readAt(f));
+    h('span', { class: 'l' }, name, state && ' · ' + state, f.doing && tx('ui.doing') + f.doing.map((t) => tx('ui.quoted', { text: t })).join(tx('ui.list')), f.reply && h('span', { class: 'reply' + (f.reply === tx('core.replyLost') ? ' warn' : '') }, f.reply)));
+}
+/* 一个会话一块：抽屉里和标题旁的小标志里都是它。mine：没主的会话，右上角带“…” */
+function sessionBlock(f, mine) {
+  return h('div', { class: 'fact' }, h('div', { class: 'top2' }, sessRow(f), mine && sessionMenu(f)),
+    f.question && h('div', { class: 'qq' }, f.question), f.detail && h('div', null, f.detail), sessDigest(f));
 }
 function prRow(p) {
   const ci = p.state !== 'unreadable' && p.state !== 'unread' && p.ci && CI_TEXT[String(p.ci).toLowerCase()];
@@ -426,11 +427,6 @@ function sessDigest(f) {
   const dg = f.digest;
   if (!dg || (!dg.summary && !dg.hint) || (dg.at && f.read_at && f.read_at - dg.at > 3600)) return null;
   return h('div', { class: 'dg' }, h('div', null, dg.at && h('span', { class: 'dgt' }, fmtTime(dg.at) + ' '), dg.summary), dg.hint && h('div', null, dg.hint));
-}
-/* 旁路读取的内容：普通次要文字，不加标注 */
-function digestNode(dg) {
-  if (!dg || (!dg.summary && !dg.hint)) return null;
-  return h('div', { class: 'dg' }, dg.summary && h('div', null, dg.summary, dg.at && h('span', { class: 'dgt' }, ' ' + fmtTime(dg.at))), dg.hint && h('div', null, dg.hint));
 }
 
 /* ---------- 空间简介浮层 ---------- */
@@ -599,36 +595,120 @@ function waitText(t) {
     return w.replace(LANG === 'en' ? /你的答复(?!（)|\byour answer\b(?! \()/gi : /你的答复(?!（)/g, (m) => m + tx('ui.answeredNote'));
   return w;
 }
+/* 首页和空间页的卡片只有这一种：状态、标题、右上角“…”，副标题，提示条，脚。差别只来自数据 */
+function cardNode({ cls, data, kind, label, title, tag, menu, sub, bar, lines, foot, open }) {
+  const card = h('article', { class: 'card' + cls, tabindex: '0', ...data });
+  card.append(h('div', { class: 'row' }, stIcon(kind, label), h('h2', { class: 'title' }, title), tag, menu), sub, bar, ...(lines || []), foot);
+  if (open) wire(card, open); else card.classList.add('plain');
+  return card;
+}
 function spaceCard(sp) {
   const nk = 's:' + sp.name, fresh = isNew(nk, sp.seq), p = sp.pending;
-  const kind = p ? 'need' : sp.running ? 'doing' : 'idle';
-  const card = h('article', { class: 'card' + (p ? ' needbar' : ''), tabindex: '0', 'data-space': sp.name });
-  card.append(h('div', { class: 'row' }, stIcon(kind, p ? tx('ui.yourCall') : ''),
-    h('h2', { class: 'title' }, sp.name, infoBtn(sp)), fresh && h('span', { class: 'tag' }, tx('ui.updated')), h('span', { class: 'go', 'aria-hidden': 'true' }, '›')));
-  if (sp.summary) card.append(h('p', { class: 'sub clamp3' }, sp.summary));
-  if (p) card.append(h('button', { class: 'ask', type: 'button', onclick: () => go({ space: sp.name, task: p.task || null }), 'aria-label': tx('ui.openQuestion') },
-    h('b', null, tx('ui.yourCall')), h('span', { class: 'q' }, p.question), p.more > 0 && h('span', { class: 'more' }, tx('ui.moreQuestions', { n: p.more }))));
   const stats = dots([
     sp.task_count ? tx('ui.openTasks', { n: sp.task_count }) : null, sp.running ? tx('ui.runningTasks', { n: sp.running }) : null,
     sp.mismatches ? h('span', { class: 'bad' }, tx('ui.needLook', { n: sp.mismatches })) : null,
     sp.overdue ? h('span', { class: 'warn' }, tx('ui.notSeen', { n: sp.overdue })) : null,
     sp.unreadable ? unreadFlag(sp) : null]);
-  if (stats) card.append(h('div', { class: 'cardfoot' }, stats));
-  wire(card, () => go({ space: sp.name, task: null }));
-  return card;
+  return cardNode({ cls: p ? ' needbar' : '', data: { 'data-space': sp.name }, kind: p ? 'need' : sp.running ? 'doing' : 'idle', label: p ? tx('ui.yourCall') : '',
+    title: [sp.name, infoBtn(sp)], tag: fresh && h('span', { class: 'tag' }, tx('ui.updated')),
+    menu: menuBtn('space:' + sp.name, sp.name, () => [archiveItem(sp.name, '', sp.name, sp.pending_count)]),
+    sub: sp.summary && h('p', { class: 'sub clamp3' }, sp.summary),
+    bar: p && h('button', { class: 'ask', type: 'button', onclick: () => go({ space: sp.name, task: p.task || null }), 'aria-label': tx('ui.openQuestion') },
+      h('b', null, tx('ui.yourCall')), h('span', { class: 'q' }, p.question), p.more > 0 && h('span', { class: 'more' }, tx('ui.moreQuestions', { n: p.more }))),
+    foot: stats && h('div', { class: 'cardfoot' }, stats), open: () => go({ space: sp.name, task: null }) });
+}
+/* 没挂任务的会话：一个会话一张卡，问的话用和“要你定”同一条提示条 */
+function sessionCard(f) {
+  const mins = Math.max(1, Math.round((nowSec() - f.since) / 60)), lost = lostFact(f);
+  const state = f.waiting ? tx('ui.waitingYou', { t: mins < 60 ? tx('ui.minutes', { n: mins }) : tx('ui.hours', { n: Math.floor(mins / 60) }) }) : sessText(f);
+  return cardNode({ cls: f.waiting ? ' needbar' : '', data: { 'data-session': f.name },
+    kind: lost || f.state === 'unreadable' ? 'bad' : f.waiting ? 'need' : f.state === 'running' ? 'doing' : 'idle', label: state,
+    title: linkOr(f.name, f.link), menu: sessionMenu(f), sub: h('p', { class: 'sub' }, tx('ui.unfiledShort') + ' · ' + state),
+    bar: f.question && h('div', { class: 'ask' }, h('span', { class: 'q' }, f.question)),
+    lines: [lost && h('p', { class: 'sub warnt' }, f.reply), sessDigest(f)] });
+}
+const cardSig = (f) => JSON.stringify([f.name, f.link, sessText(f), f.reply, f.question, f.state, f.waiting, f.deletable, f.digest, minute()]);
+
+/* ---------- 右上角的“…”：管理操作只有这一个入口 ---------- */
+let menu = null;        // { id, el }
+function menuHide(refocus) {
+  if (!menu) return;
+  const b = document.querySelector('[data-focus="' + CSS.escape('menu:' + menu.id) + '"]');
+  menu.el.remove(); menu = null;
+  if (b) { b.setAttribute('aria-expanded', 'false'); if (refocus) b.focus(); }
+}
+function menuShow(btn, id, items, byKeyboard) {
+  menuHide(); tipHide(); popHide();
+  const el = h('div', { class: 'menu', role: 'menu' }, items.map((i, n) => [
+    h('button', { type: 'button', role: 'menuitem', class: i.danger ? 'danger' : null, 'aria-disabled': i.disabled ? 'true' : null, 'aria-describedby': i.note ? 'why' + n : null,
+      onclick: (e) => { e.stopPropagation(); if (i.disabled) return; noteAct(e); menuHide(byKeyboard); i.run(); } }, i.text),
+    i.note && h('p', { id: 'why' + n }, i.note)]));
+  document.body.append(el); menu = { id, el }; btn.setAttribute('aria-expanded', 'true');
+  const r = btn.getBoundingClientRect(), w = el.offsetWidth, ht = el.offsetHeight;
+  el.style.left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + 'px';
+  el.style.top = (r.bottom + ht + 8 > innerHeight ? Math.max(8, r.top - ht - 4) : r.bottom + 4) + 'px';
+  if (byKeyboard) el.querySelector('button').focus();
+}
+function menuBtn(id, name, items) {
+  return h('button', { class: 'dots', type: 'button', 'aria-label': tx('ui.menuOf', { name }), 'aria-haspopup': 'menu', 'aria-expanded': String(!!menu && menu.id === id), 'data-focus': 'menu:' + id,
+    onclick: (e) => { e.stopPropagation(); if (menu && menu.id === id) menuHide(); else menuShow(e.currentTarget, id, items(), e.detail === 0); } }, h('i'));
+}
+document.addEventListener('pointerdown', (e) => { if (menu && !menu.el.contains(e.target) && !e.target.closest('.dots')) { menuHide(); swallowNext(); } }, true);
+window.addEventListener('scroll', (e) => { if (menu && !menu.el.contains(e.target)) menuHide(); }, true);
+/* 动作做完按钮就没了，挪过来的别的东西不能接到双击的第二下。只挡同一处、紧接着的那一下 */
+let acted = null;
+const noteAct = (e) => { if (e.detail) acted = { t: e.timeStamp, x: e.clientX, y: e.clientY }; };
+document.addEventListener('click', (e) => { if (acted && e.detail && e.timeStamp - acted.t < 350 && Math.hypot(e.clientX - acted.x, e.clientY - acted.y) < 12) { e.stopPropagation(); e.preventDefault(); } }, true);
+
+/* ---------- 收拾看板：做完看服务返回的结果，真做成了才说做成了 ---------- */
+let toastTimer;
+function toast(text, undo) {
+  const box = $('#toast'); clearTimeout(toastTimer);
+  box.replaceChildren(h('div', { class: 'toast' }, h('span', null, text), undo && h('button', { type: 'button', onclick: (e) => { noteAct(e); box.replaceChildren(); undo(); } }, tx('ui.undo'))));
+  toastTimer = setTimeout(() => box.replaceChildren(), 7000);
+}
+async function manage(path, body, done) {
+  let r = null;
+  try { r = await api(path, body); } catch (e) { toast(tx('ui.notDone', { why: e.message })); }
+  if (r) done(r);
+  refresh();
+}
+const notDone = (name) => toast(tx('ui.notDone', { why: name }));
+const isArchived = (list, space, key) => (list || []).some((a) => a.space === space && a.key === key);
+const archiveItem = (space, key, name, open) => ({ text: tx(key ? 'ui.archive' : 'ui.archiveSpace'), disabled: open > 0, note: open > 0 ? tx('ui.needFirst', { n: open }) : '', run: () => archive(space, key, name) });
+function archive(space, key, name) {
+  manage('/api/archive', { space, task: key }, (r) => (isArchived(r.archived, space, key) ? toast(tx('ui.didArchive', { name }), () => unarchive(space, key, name)) : notDone(name)));
+}
+function unarchive(space, key, name) {
+  manage('/api/unarchive', { space, task: key }, (r) => (isArchived(r.archived, space, key) ? notDone(name) : toast(tx('ui.didRestore', { name }))));
+}
+const sessionMenu = (f) => menuBtn('session:' + f.name, f.name, () => [{ text: tx('ui.delete'), danger: true, disabled: !f.deletable,
+  note: f.deletable ? '' : tx(f.state === 'running' ? 'ui.runningNote' : 'ui.ownerNote'), run: () => dismiss(f.name) }]);
+function dismiss(name) {
+  const undo = () => manage('/api/restore', { session: name }, (r) => (r.hidden ? notDone(name) : toast(tx('ui.didRestore', { name }))));
+  manage('/api/dismiss', { session: name }, (r) => (r.hidden ? toast(tx('ui.didDelete', { name }), undo) : notDone(name)));
+}
+const pageMenu = () => menuBtn('page', tx('ui.page'), () => {
+  const n = (S.spaces && S.spaces.archived || []).length;
+  return [{ text: tx('ui.archivedCount', { n }), disabled: !n, run: () => go({ ...route(), task: null, archived: true }) }];
+});
+function renderArchive() {
+  const d = $('#drawer'), list = S.spaces.archived || [], sig = 'archive|' + JSON.stringify(list);
+  if (d.dataset.sig !== sig) {
+    d.replaceChildren(h('div', null,
+      h('div', { class: 'dh' }, h('button', { class: 'crumb', type: 'button', onclick: up }, icon('back'), tx('ui.back')),
+        h('span', { class: 'where' }), h('button', { class: 'x', type: 'button', 'aria-label': tx('ui.close'), onclick: up }, icon('x'))),
+      h('h2', null, tx('ui.archived')), !list.length && h('p', { class: 'empty' }, tx('ui.nothingArchived')),
+      list.map((a) => h('div', { class: 'arch' }, h('div', null, h('b', null, a.title), h('span', null, a.kind === 'space' ? tx('ui.kindSpace') : tx('ui.kindTask', { space: a.space }))),
+        menuBtn('arch:' + a.space + '/' + a.key, a.title, () => [{ text: tx('ui.restore'), run: () => unarchive(a.space, a.key, a.title) }])))));
+    d.dataset.sig = sig; d.dataset.rk = 'archive';
+  }
+  d.classList.add('open'); d.setAttribute('aria-hidden', 'false'); $('#scrim').classList.add('on'); document.documentElement.classList.add('lock');
 }
 /* 首页卡片会跟着指针倾斜，浮层放不进卡里，用和简介一样的那个 */
 function unreadFlag(sp) {
   const text = tx('ui.sessionsUnreadable', { n: sp.unreadable }), b = h('button', { class: 'flag', type: 'button', 'aria-label': text, 'aria-expanded': 'false', 'aria-controls': 'intro-pop' }, icon('warn'));
   return popWire(b, text);
-}
-function unfiledCard(list, withDigest) {
-  const bad = list.some(hasLoud);
-  const card = h('article', { class: 'card plain dashed' + (bad ? ' bad' : ''), 'data-unfiled': '1' });
-  card.append(h('div', { class: 'row' }, h('span', { class: 'st unfiled' }), h('h3', { class: 'title' }, tx('ui.unfiled'))));
-  list.forEach((f) => card.append(h('div', { class: 'sess' }, factLine(f), withDigest && digestNode(f.digest),
-    !withDigest && (f.mismatches || []).filter(isLoud).map((m) => h('div', { class: 'mm' + (m.kind === 'maybe_lost' ? ' soft' : '') }, m.text.replace(tx('session.prefix', { name: f.name }), ''))))));
-  return card;
 }
 const dsKind = (t) => DS_ICON[t.display_state] || (t.state === 'done' ? 'done' : t.state === 'planned' ? 'planned' : t.state === 'paused' ? 'paused' : 'idle');
 /* 会话正常时什么都不说。答复没送到要摆出来，读不到和失败只进小标志 */
@@ -719,7 +799,8 @@ function taskRow(t, spaceName, shared) {
       flag,
       st.full && w && h('span', { class: 'tw' }, sr(tx('ui.waitsOn')), who || w),
       stageText && h('span', { class: 'ts' }, sr(tx('ui.stage')), stageText)),
-    more));
+    more,
+    menuBtn('task:' + spaceName + '/' + t.key, t.title, () => [archiveItem(spaceName, t.key, t.title, decs.filter((d) => d.status === 'open').length)])));
   const box = inside.length > 0 && tipNode(key, tx(st.full ? 'ui.sessionsOf' : 'ui.statusOf', { title: t.title }), inside);
   if (box) {
     row.append(box);
@@ -760,8 +841,9 @@ function queueNode(space, list, sp) {
   box.append(h('button', { class: 'qsum', type: 'button', 'aria-expanded': String(open), 'data-focus': 'queue', onclick: toggle(mem.queueOpen, space) },
     h('b', null, tx('ui.queuedCount', { n: list.length })), list.map((t, i) => h('span', null, t.title, !open && fresh(t), !open && flag(t), i < list.length - 1 && tx('ui.semi'))),
     h('span', { class: 'chev', 'aria-hidden': 'true' })));
-  if (open) box.append(...list.map((t) => h('button', { class: 'qrow', type: 'button', 'data-task': t.key, 'data-focus': 'q:' + t.key, onclick: () => go({ space, task: t.key }) },
-    stIcon(dsKind(t)), h('span', { class: 'qt' }, t.title), prBadge(t), blocksNode(t), fresh(t), flag(t), h('span', { class: 'qw' }, whoText(t) || DS_TEXT[t.display_state] || ''))));
+  if (open) box.append(...list.map((t) => h('div', { class: 'qline' }, h('button', { class: 'qrow', type: 'button', 'data-task': t.key, 'data-focus': 'q:' + t.key, onclick: () => go({ space, task: t.key }) },
+    stIcon(dsKind(t)), h('span', { class: 'qt' }, t.title), prBadge(t), blocksNode(t), fresh(t), flag(t), h('span', { class: 'qw' }, whoText(t) || DS_TEXT[t.display_state] || '')),
+    menuBtn('task:' + space + '/' + t.key, t.title, () => [archiveItem(space, t.key, t.title, 0)]))));
   return box;
 }
 /* ---------- 组底的“等待中”：样子同“排队中”；收不收由服务定（tucked） ---------- */
@@ -1050,7 +1132,7 @@ function renderHome() {
   const items = spaces.map((sp) => ({ key: 's:' + sp.name, sig: JSON.stringify([sp, isNew('s:' + sp.name, sp.seq)]), build: () => spaceCard(sp) }));
   if (lost.length) {   // 未归类会话排在有待定的空间之后、普通空间之前
     let at = 0; spaces.forEach((sp, i) => { if (sp.pending_count > 0) at = i + 1; });
-    items.splice(at, 0, { key: 'unfiled', sig: JSON.stringify([lost, minute()]), build: () => unfiledCard(lost, false) });
+    items.splice(at, 0, ...lost.map((f) => ({ key: 'f:' + f.name, sig: cardSig(f), build: () => sessionCard(f) })));
   }
   mount($('#grid'), layout('home', items, idle));
   mount($('#grid2'), []); mount($('#sm'), []); mount($('#more'), []); mount($('#foot'), []); mount($('#queue'), []);
@@ -1059,8 +1141,8 @@ function renderHome() {
   if (!items.length) mount($('#more'), [{ key: 'e', sig: 'e', build: () => h('p', { class: 'empty' }, tx('ui.noSpaces')) }]);
 }
 /* 没挂到任务的会话：有要他出面的才出卡，其余收进标题旁的小标志 */
-const sessionSig = (f) => [f.name, f.link, sessText(f), f.reply, f.mismatches, f.digest];
-const sessionNotes = (list) => list.map((f) => h('div', { class: 'sess' }, factLine(f), (f.mismatches || []).map((m) => h('p', { class: 'note' }, m.text)), digestNode(f.digest)));
+const sessionSig = (f) => [f.name, f.link, sessText(f), f.reply, f.question, f.deletable, f.digest];
+const sessionNotes = (list) => list.map((f) => sessionBlock(f, true));
 /* 页面标题一行；notes 是归不到任何一行的情况。给了 back 的（空间页）：返回和标题并排，rest 跟在后面 */
 function headNode(key, title, notes, back, ...rest) {
   let tipBox = null;
@@ -1069,7 +1151,7 @@ function headNode(key, title, notes, back, ...rest) {
     flag.setAttribute('data-tip-anchor', key); tipWire(flag, key);
     title = h('div', { class: 'htitle' }, title, flag); tipBox = tipNode(key, tx('ui.sessionsTitle'), notes);
   }
-  if (!back) return h('header', { class: 'head' }, title, tipBox);
+  if (!back) return h('header', { class: 'head' }, h('div', { class: 'hline' }, title, pageMenu()), tipBox);
   return h('header', { class: 'head sp' }, h('div', { class: 'hmain' }, back, title), tipBox, rest);
 }
 function smNode(name, list) {
@@ -1094,7 +1176,7 @@ function renderSpace(r) {
   mount($('#head'), [{ key: 'h:' + name, sig: JSON.stringify([sp.name, sp.intro, sp.summary, stats.map((n) => n.textContent), calm.map(sessionSig), orphan, mem.peek.has(hk), minute(), !!sp.graph, mem.view, sp.owner_link]), build: () => headNode(hk,
     [h('h1', null, sp.name, infoBtn(sp))], sessionNotes(calm).concat(orphan.map((m) => h('p', { class: 'note' }, m.text))),
     h('button', { class: 'back', type: 'button', title: tx('ui.allSpaces'), 'aria-label': tx('ui.allSpaces'), 'data-focus': 'back', onclick: up }, icon('back')),
-    chatLink(name, 'chat'), viewSwitch(sp), (sp.summary || stats.length > 0) && h('div', { class: 'hsub' }, sp.summary && h('p', null, sp.summary), stats.length > 0 && h('div', { class: 'corner' }, dots(stats)))) }]);
+    h('div', { class: 'htools' }, chatLink(name, 'chat'), viewSwitch(sp), pageMenu()), (sp.summary || stats.length > 0) && h('div', { class: 'hsub' }, sp.summary && h('p', null, sp.summary), stats.length > 0 && h('div', { class: 'corner' }, dots(stats)))) }]);
   const sm = (sp.session_mismatches || []).filter(isLoud);
   mount($('#sm'), sm.length ? [{ key: 'sm', sig: JSON.stringify(sm), build: () => smNode(name, sm) }] : []);
   const closedAsking = depsOn(sp) ? sp.tasks.filter((t) => t.state === 'done' && rowState(t, sharedOf(sp, t.key)).full) : [];
@@ -1107,7 +1189,7 @@ function renderSpace(r) {
   const L = arrange('space:' + name, sp, idle), byKey = new Map(sp.tasks.map((t) => [t.key, t]));
   const cards = L.blocks.map((b) => ({ key: 'g:' + b.name, sig: 'g', build: () => h('section', { class: 'grp', 'data-group': b.name }) }));
   const out = unbound.filter(hasLoud);
-  if (out.length) cards.push({ key: 'unfiled', sig: JSON.stringify([out, minute()]), build: () => unfiledCard(out, true) });
+  cards.push(...out.map((f) => ({ key: 'f:' + f.name, sig: cardSig(f), build: () => sessionCard(f) })));
   mount($('#grid2'), cards);
   /* 组卡本身不重建，里面逐行换：别的行变了，正在打字的这一行不动 */
   L.blocks.forEach((b) => {
@@ -1206,7 +1288,7 @@ function buildDrawer(r, t) {
   const facts = t.facts || [], prs = t.pr_facts || [], mm = t.mismatches || [];
   if (facts.length || prs.length || mm.length) {
     root.append(h('span', { class: 'lab2' }, facts.length && prs.length ? tx('ui.sessionsPrs') : prs.length && !facts.length && !mm.length ? 'PR' : tx('ui.sessions')));
-    facts.forEach((f) => root.append(h('div', { class: 'fact' }, sessRow(f), f.question && h('div', { class: 'qq' }, f.question), f.detail && h('div', null, f.detail), sessDigest(f))));
+    facts.forEach((f) => root.append(sessionBlock(f)));
     prs.forEach((p) => root.append(h('div', { class: 'fact' }, prRow(p), p.title && h('div', null, p.title))));
     if (mm.length) root.append(h('div', { class: 'fact' + (mm.some(isLoud) ? ' bad' : '') }, mm.map((m) => h('div', { class: 'mm' + (m.kind === 'maybe_lost' ? ' soft' : m.calm ? ' calm' : '') }, mmText(m)))));
   }
@@ -1270,7 +1352,7 @@ function render() {
   $('.page').classList.toggle('narrow', !!r.space && !depsOn(S.space[r.space]));       // 依赖视图要横着排，放宽
   if (S.spaces) { if (!r.space) renderHome(); else renderSpace(r); }
   renderSettings(false);
-  if (r.task && S.spaces) renderDrawer(r); else closeDrawer();
+  if (r.task && S.spaces) renderDrawer(r); else if (r.archived && S.spaces) renderArchive(); else closeDrawer();
   fitOptions();
   document.title = (r.space ? r.space + ' · ' : '') + tx('ui.title');
   if (pop.btn && !document.contains(pop.btn)) popHide();
@@ -1301,6 +1383,7 @@ document.addEventListener('compositionend', composed, true);
 document.addEventListener('focusout', composed, true);
 document.addEventListener('pointerup', released, true); document.addEventListener('pointercancel', released, true);
 document.addEventListener('keydown', (e) => { mem.lastTouch = Date.now(); if (e.key !== 'Escape') return;
+  if (menu) { menuHide(true); return; }
   if (mem.settingsOpen) { setSettings(false); $('#gear').focus(); return; }
   if (tip.key) {
     const k = tip.key, box = tipBox(k), within = box && box.contains(document.activeElement);
