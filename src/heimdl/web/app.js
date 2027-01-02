@@ -787,14 +787,14 @@ function depNode(t, space, shared, G) {
   /* “等谁”照图里的线写，和画出来的一一对应；有结果的那句、外部的事跟在后面 */
   const before = G.edges.filter(([, c]) => c === t.key).map(([p]) => p), titles = new Map(S.space[space].tasks.map((x) => [x.key, x.title]));
   const name = (p) => h('button', { class: 'who', type: 'button', 'data-focus': 'who:' + t.key + ':' + p, onclick: () => go({ space, task: p }) }, titles.get(p));
-  const more = [waitResult(t), linkWaits(t), outside(t)].filter(Boolean);      // 板外的事画不出线，不能跟着任务名一起被截掉
+  const more = [waitResult(t), linkWaits(t, true), outside(t)].filter(Boolean);      // 板外的事画不出线，不能跟着任务名一起被截掉
   let side;
   if (!before.length) side = whoNode(t, space) || (t.stage || '').trim() || waitLabel(t);
   else if (!WIDE.matches) side = h('span', null, tx('ui.waitingPrefix'), before.map((p, i) => [i > 0 && tx('ui.list'), name(p)]), more.map((x) => h('span', { class: 'ext' }, tx('ui.comma') + x)));
   const short = before.length && WIDE.matches ? [      // 有连线时只占一行；全部名字在任务详情里
     h('div', { class: 'nr one', title: tx('ui.waitingFor', { what: before.map((p) => titles.get(p)).join(tx('ui.list')) }) }, h('span', null, tx('ui.waitingPrefix').trim()), name(before[0]),
       before.length > 1 && h('span', { class: 'gap' }, tx('ui.ellipsis')), before.length > 1 && h('button', { class: 'who n', type: 'button', 'data-focus': 'more:' + t.key, 'aria-label': tx('ui.seeAllWaits', { n: before.length, title: t.title }), onclick: () => go({ space, task: t.key }) }, tx('ui.moreWaits', { n: before.length, more: before.length - 1 }))),
-    more.length > 0 && h('div', { class: 'nr ext' }, more.join(tx('ui.comma')))] : null;
+    more.length > 0 && h('div', { class: 'nr ext' }, more.map((x, i) => [i > 0 && tx('ui.comma'), x]))] : null;
   return h('div', { class: 'node' + (held || t.state === 'paused' ? ' held' : ''), 'data-node': t.key, tabindex: '0', role: 'group', 'aria-label': t.title, 'data-focus': 'node:' + t.key },
     h('div', { class: 'nh' }, stIcon(kind), h('button', { class: 'tt', type: 'button', 'data-focus': 'row:' + t.key, onclick: () => go({ space, task: t.key }) }, t.title),
       isNew(tkey(space, t.key), t.seq) && newDot()),

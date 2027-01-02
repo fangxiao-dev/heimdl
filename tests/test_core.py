@@ -2728,6 +2728,13 @@ class CheckedWaits(Base):
         self.read(7, "unreadable")      # 合过之后读不到：不倒退
         self.assertEqual((self.card()["cleared"], self.card()["pr_waits"][0]["state"]), (True, "merged"))
 
+    def test_a_merge_read_before_the_upgrade_still_counts(self):
+        self.read(7, "merged")
+        self.read(7, "unreadable")
+        self.clock.t += 3600
+        self.put("a", waits_for_prs=[self.PR.format(7)])      # 过期的旧读数会被扔掉
+        self.assertTrue(self.card()["cleared"])
+
     def test_every_condition_has_to_be_met(self):
         self.put("t", title="前置", state="done")
         self.put("a", waits_for=["t"], waits_for_prs=[self.PR.format(7)])
@@ -2750,6 +2757,8 @@ class CheckedWaits(Base):
         self.read(9, "merged")
         self.assertIn("前置「前置」的 PR 都合了，卡还没收口", self.said()["wait_stuck"])
         self.assertEqual((self.card()["cleared"], self.card("t")["state"]), (False, "active"))      # 只提醒，不收口
+        self.put("w", title="旧写法", waiting_on="前置")      # 从文字认出的前置一样提醒
+        self.assertIn("卡还没收口", self.said("w")["wait_stuck"])
 
     def test_a_merge_written_as_words_is_asked_to_move_into_the_field(self):
         self.put("a", waiting_on=f"{self.PR.format(7)} 合入")
@@ -2757,17 +2766,26 @@ class CheckedWaits(Base):
         self.assertFalse(self.card()["cleared"])
         self.put("a", waiting_on=f"{self.PR.format(7)} 的审阅")
         self.assertNotIn("wait_move", self.said())
+        self.put("a", waiting_on="等合同确认 https://example.org/doc")      # “合同”和认不得的网址都不算
+        self.assertNotIn("wait_move", self.said())
+        self.put("t", title="前置")
+        self.put("a", waits_for=["t"], waiting_on="等 #7 合入")      # #7 是别的空间那张卡绑的，本空间认不出
+        self.put("t", prs=[self.PR.format(5)])
+        self.put("a", waiting_on="等 #5 合入")
+        self.assertIn("#5", self.said()["wait_move"])
 
     def test_planned_comes_out_of_the_queue_and_paused_stays(self):
         self.put("q", title="排着的", state="planned", waits_for_prs=[self.PR.format(7)])
         self.put("z", title="搁置的", state="paused", waits_for_prs=[self.PR.format(7)])
         self.read(7, "merged")
+        self.put("t", title="前置", state="done")
+        self.put("m", title="两样都等的", state="paused", waits_for=["t"], waits_for_prs=[self.PR.format(7)])
         view = self.store.space("甲")
-        self.assertEqual(view["queued"], ["z"])
+        self.assertEqual(sorted(view["queued"]), ["m", "z"])
         self.assertEqual((self.card("q")["state"], view["graph"]["columns"], self.ready()), ("planned", [["q"]], [("甲", "q")]))
 
     def test_bad_links_are_refused_and_closed_tasks_are_protected(self):
-        for value in (["#7"], ["7"], ["看 https://x/1"]):
+        for value in (["#7"], ["7"], ["看 https://x/1"], ["http://x/pull/1"]):
             with self.subTest(value), self.assertRaisesRegex(ValueError, "完整链接"):
                 self.store.update("p", "甲", tasks=[{"key": "a", "waits_for_prs": value}])
         self.put("a", state="done")
@@ -2792,7 +2810,7 @@ class CheckedWaits(Base):
         before = self.card()
         db = sqlite3.connect(self.db)
         db.executescript("ALTER TABLE tasks DROP COLUMN waits_for_prs; ALTER TABLE tasks DROP COLUMN needed_for;"
-                         " DROP TABLE pr_merged; PRAGMA user_version=4;")
+                         " PRAGMA user_version=4;")
         db.close()
         self.store = Store(self.db, self.clock)
         after = self.card()

@@ -33,7 +33,7 @@ Changing the title, status, next action, stage, outside wait, prerequisites, awa
 | `needed_for` | Which step cannot be done without what is awaited. Optional |
 | `related` | Connected, but not blocking |
 
-`waits_for` rejects a key that does not exist, the task itself, and any cycle. When every task in the list is closed, the board reports that the wait is over. `waits_for_prs` takes only full `http(s)` links.
+`waits_for` rejects a key that does not exist, the task itself, and any cycle. When every task in the list is closed, the board reports that the wait is over. `waits_for_prs` takes only full `https` links.
 
 ### Awaited links
 

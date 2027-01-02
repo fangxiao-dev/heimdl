@@ -36,7 +36,7 @@ A write returns what was stored. `update`, `ask`, `answer`, `done`, `claim` and 
 
 ### Task fields
 
-`key` (required), `title` (required for a new task), `status`, `next`, `waiting_on`, `needed_for`, `state` (`active planned paused done`), `group`, `stage` (at most 12 characters), and the lists `waits_for`, `waits_for_prs` (full links), `sessions`, `prs`, `related`. Sending a list replaces it; `add_<name>` and `remove_<name>` change one entry. Only the fields sent are changed, and one request succeeds or fails as a whole.
+`key` (required), `title` (required for a new task), `status`, `next`, `waiting_on`, `needed_for`, `state` (`active planned paused done`), `group`, `stage` (at most 12 characters), and the lists `waits_for`, `waits_for_prs` (full `https` links), `sessions`, `prs`, `related`. Sending a list replaces it; `add_<name>` and `remove_<name>` change one entry. Only the fields sent are changed, and one request succeeds or fails as a whole.
 
 ## Reading
 
@@ -59,7 +59,7 @@ The stored task fields (including `closed_at`, `updated_at`, `updated_by`) plus:
 - `decisions[]`, `messages[]`: not yet processed.
 - `facts[]`: one per bound session: `name state question waiting detail error read_at updated_at link reply`, `progress_at` (when the session last moved), and `doing` (titles of the running tasks it is on).
 - `pr_facts[]`: `url state ci title error read_at review conflict`. `state` is `open draft merged closed unread unreadable`; `ci` is `failed pending incomplete passed none` or empty.
-- `waits[{key, title, done}]`, `ready` (every task in `waits_for` is closed), `pr_waits[{url, met, state}]`, `cleared`, `stuck[]` (prerequisites that only need closing), `passed[]`, `unknown[]`, `blocks`: see [Waiting](tasks-and-dependencies.md#waiting).
+- `waits[{key, title, done}]`, `ready` (every task in `waits_for` is closed), `pr_waits[{url, met, state}]`, `cleared`, `stuck[]` (prerequisites that only need closing), `named[]` (links `waiting_on` names that should move into `waits_for_prs`), `passed[]`, `unknown[]`, `blocks`: see [Waiting](tasks-and-dependencies.md#waiting).
 - `pr_refs[]`: pull request links named in the task's text.
 - `mismatches[]`, `pending`, `folded`, `changed_at`, `seq`.
 

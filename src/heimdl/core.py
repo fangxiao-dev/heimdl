@@ -36,8 +36,8 @@ STATUS_TEXT = {"open": "等他定", "saved": "已保存", "seen": "agent 已看�
 TASK_STATES = ("active", "planned", "paused", "done")
 VAGUE_WAIT = re.compile(r"前一[个件]|上一[个件]|前面|前置")
 PR_NUMBER = re.compile(r"/(\d+)/?$")
-LINK = re.compile(r"https?://[^\s，。、；）)」”]+")
-MERGE_WAIT = re.compile(r"合|merge", re.I)
+LINK = re.compile(r"https://[^\s，。、；）)」”]+")
+MERGE_WAIT = re.compile(r"合入|合并|合了|合完|\bmerg(e|ed|ing)\b", re.I)      # 单一个“合”会认到“合同”
 ANNOTATION = re.compile(r"[（(]\s*#(\d+)\s*[）)]")
 CARD_ORDER = {"running": 0, "stalled": 0, "waiting": 1, "planned": 2, "paused": 3, "done": 4}    # display_state；stalled 和 running 同档：会话停了、起了，行不挪位置
 # 短进度开头几个字就说清了在等还是做完了；别的宿主可能写英文
@@ -85,7 +85,6 @@ CREATE TABLE IF NOT EXISTS sessions (name TEXT PRIMARY KEY, ref TEXT NOT NULL, s
 CREATE TABLE IF NOT EXISTS asks (session TEXT PRIMARY KEY, question TEXT NOT NULL, since REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS prs (url TEXT PRIMARY KEY, state TEXT NOT NULL, ci TEXT NOT NULL,
   title TEXT NOT NULL, error TEXT NOT NULL, read_at REAL NOT NULL);
-CREATE TABLE IF NOT EXISTS pr_merged (url TEXT PRIMARY KEY, at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS pr_last (url TEXT PRIMARY KEY, state TEXT NOT NULL, ci TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS pr_extra (url TEXT PRIMARY KEY, review TEXT NOT NULL, mergeable TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS owners (space_id INTEGER PRIMARY KEY, session TEXT NOT NULL, by TEXT NOT NULL, at REAL NOT NULL);
@@ -187,7 +186,7 @@ def migrate(db) -> None:
             db.execute("ALTER TABLE tasks ADD COLUMN waits_for TEXT NOT NULL DEFAULT '[]'")
         db.execute("PRAGMA user_version=4")
     if db.execute("PRAGMA user_version").fetchone()[0] < 5:
-        # 5：等哪些 PR、为什么离不开它。只加列（另有新表 pr_merged），旧版照常能开。
+        # 5：等哪些 PR、为什么离不开它。只加两列，旧版照常能开。
         have = [row[1] for row in db.execute("PRAGMA table_info(tasks)")]
         for column, kind in (("waits_for_prs", "TEXT NOT NULL DEFAULT '[]'"), ("needed_for", "TEXT NOT NULL DEFAULT ''")):
             if column not in have:
@@ -347,7 +346,7 @@ class Store:
                 fields[name] = json.dumps(list(dict.fromkeys(json.loads(fields[name]))), ensure_ascii=False)
         for url in json.loads(fields.get("waits_for_prs", "[]")):
             if not LINK.fullmatch(url):       # 写个“#12”进来永远等不到，当场说
-                raise ValueError(f"waits_for_prs 要填 PR 的完整链接（https://…），不认识“{url}”")
+                raise ValueError(f"waits_for_prs 要填 PR 的完整链接（https://…，适配层只读 https），不认识“{url}”")
         for name in ("prs", "waits_for_prs"):     # 新绑、新等的链接若只剩过期的旧读数，扔掉它，让上报方马上重读
             for url in set(json.loads(fields.get(name, "[]"))) - set(json.loads(old[name])):
                 db.execute("DELETE FROM prs WHERE url=? AND read_at<?", (url, now - PR_TTL))
@@ -716,8 +715,6 @@ class Store:
                 value = [text_of(item.get(k), k) for k in ("state", "ci", "title", "error")]
                 old = db.execute("SELECT * FROM prs WHERE url=?", (url,)).fetchone()
                 db.execute("INSERT OR REPLACE INTO prs VALUES(?,?,?,?,?,?)", (url, *value, self.now()))
-                if value[0] == "merged":      # 合了是终局：单独记下，之后读不到也不会倒退
-                    db.execute("INSERT OR IGNORE INTO pr_merged VALUES(?,?)", (url, self.now()))
                 db.execute("INSERT OR REPLACE INTO pr_extra VALUES(?,?,?)",     # 另放一张表：旧代码写 prs 照常
                            (url, text_of(item.get("review"), "review"), text_of(item.get("mergeable"), "mergeable")))
                 if value[0] in PR_READ:     # 只和上次读到的比；第一次读到、读不到、读回原样都不算变化
@@ -1117,8 +1114,8 @@ class Store:
         return "done" if row["state"] == "closed" else "open" if row["state"] in ("open", "draft") else "unknown"
 
     def _pr_met(self, db, url) -> bool:
-        """这条链接等到了没有：只有读到过“已合入”才算。"""
-        return bool(db.execute("SELECT 1 FROM pr_merged WHERE url=? UNION SELECT 1 FROM prs WHERE url=? AND state='merged'",
+        """这条链接等到了没有：只有读到过“已合入”才算。pr_last 只记读成功的那次，之后读不到不倒退；合了是终局。"""
+        return bool(db.execute("SELECT 1 FROM pr_last WHERE url=? AND state='merged' UNION SELECT 1 FROM prs WHERE url=? AND state='merged'",
                                (url, url)).fetchone())
 
     def _pr_wait(self, db, url) -> dict:
@@ -1135,7 +1132,7 @@ class Store:
         """
         by_key, numbers, names = {}, {}, {}
         for card in cards:
-            card.update(waits=[], ready=False, passed=[], unknown=[], pr_refs=[], blocks=0, pr_waits=[], cleared=False, stuck=[])
+            card.update(waits=[], ready=False, passed=[], unknown=[], pr_refs=[], blocks=0, pr_waits=[], cleared=False, stuck=[], named=[])
             by_key[card["key"]] = card
             names.setdefault(card["title"], set()).add(card["key"])
             names.setdefault(card["key"], set()).add(card["key"])
@@ -1152,6 +1149,11 @@ class Store:
             if card["state"] == "done":
                 continue
             waiting, stage = card["waiting_on"].strip(), card["stage"]
+            # waiting_on 里点名、板上又认得的 PR 链接（给“挪进 waits_for_prs”的提醒用）
+            mine = [u for found in numbers.values() for u in found] + card["waits_for_prs"]
+            card["named"] = [u for u in mine if u in waiting or re.search(re.escape(pr_name(u)) + r"(?!\d)", waiting)]
+            card["named"] += [u for u in LINK.findall(waiting) if u not in card["named"] and db.execute(
+                "SELECT 1 FROM prs WHERE url=? UNION SELECT 1 FROM tasks WHERE instr(prs,?)>0", (u, json.dumps(u))).fetchone()]
             if card["waits_for"] or card["waits_for_prs"]:      # 填了条件就只认字段，不再从文字里猜
                 for key in card["waits_for"]:
                     if key in by_key:
@@ -1162,8 +1164,6 @@ class Store:
                 arrived = not card["unknown"] and all(w["done"] for w in card["waits"])
                 card["ready"] = bool(card["waits_for"]) and arrived
                 card["cleared"] = arrived and not unmet(card) and not waiting
-                card["stuck"] = [b["title"] for b in (by_key.get(k) for k in card["waits_for"])
-                                 if b and b["state"] != "done" and b["prs"] and all(self._pr_met(db, u) for u in b["prs"])]
                 continue
             note = stage if WAIT_STAGE.match(stage) else ""
             if not (waiting or note):
@@ -1218,8 +1218,13 @@ class Store:
         for card in cards:
             if card["state"] != "done":
                 for wait in card["waits"]:
-                    if by_key[wait["key"]]["state"] != "done":
-                        by_key[wait["key"]]["blocks"] += 1
+                    before = by_key[wait["key"]]
+                    if before["state"] != "done":
+                        before["blocks"] += 1
+                        # 前置的 PR 全合了只差收口：字段里填的和从文字认出的前置都算
+                        if (not wait["done"] and not card["passed"] and before["prs"]      # 文字里点名的号已经有结果的，另有提醒
+                                and all(self._pr_met(db, u) for u in before["prs"])):
+                            card["stuck"].append(before["title"])
 
     def _display_state(self, card) -> str:
         """转圈只留给真在做的：在等的、说做完了的、绑的会话全停了的都不转。"""
@@ -1312,7 +1317,7 @@ class Store:
             group["total"] += 1
             group["done"] += card["state"] == "done"
             needs = (card["decisions"] or card["mismatches"] or any(m["unseen_overdue"] for m in card["messages"])
-                     or (card["ready"] and not unmet(card)) or (card["cleared"] and card["state"] != "paused")      # 搁置的不因为解开就提上来
+                     or (card["ready"] and not card["waits_for_prs"]) or (card["cleared"] and card["state"] != "paused")      # 搁置的不因为解开就提上来
                      or card["passed"] or card["unknown"] or self._his_turn(card)
                      or any(f["waiting"] for f in card["facts"]))
             if card["state"] in ("planned", "paused") and not needs:
@@ -1534,13 +1539,10 @@ class Store:
             yield "", "wait_closed", f"等的 PR {'、'.join(closed)} 关掉了、没合：重看还等不等"
         for title in card["stuck"]:
             yield "", "wait_stuck", f"前置「{title}」的 PR 都合了，卡还没收口：让负责它的收口，不然这里一直被挡着"
-        text = card["waiting_on"]
-        if MERGE_WAIT.search(text) and not card["passed"] and not card["unknown"]:      # 在等合入却写成了话：挪进字段才会自己解开
-            named = [u for u in card["pr_refs"] + card["waits_for_prs"] if u in text or pr_name(u) in text]
-            named = list(dict.fromkeys(named + LINK.findall(text)))
-            if named:
-                yield "", "wait_move", (f"waiting_on 里点名了 PR（{'、'.join(map(pr_name, named))}）：记到 waits_for_prs、从话里拿掉，"
-                                        "合入后会自己解开")
+        # 在等合入却写成了话：挪进字段才会自己解开
+        if card["named"] and MERGE_WAIT.search(card["waiting_on"]) and not card["passed"] and not card["unknown"]:
+            yield "", "wait_move", (f"waiting_on 里点名了 PR（{'、'.join(map(pr_name, dict.fromkeys(card['named'])))}）：记到 waits_for_prs、"
+                                    "从话里拿掉，合入后会自己解开")
         if card["unknown"]:
             yield "", "wait_unknown", (f"认不出在等哪件（{'、'.join(card['unknown'])}）：板上的任务用 waits_for 填它的 key，"
                                        "并改掉原来的说法；外部的事在 waiting_on 里写清是谁、什么事")

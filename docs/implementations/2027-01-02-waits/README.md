@@ -29,7 +29,7 @@ Out of scope: starting work, closing tasks, changing the dispatch queue.
 
 `waits_for_prs` takes `add_` and `remove_` like the other lists. The GitHub adapter reads the links of every unfinished task that waits on them.
 
-**A link condition is met only after a read said merged.** The core records that in its own table and never removes it, so a later failed or stale read cannot block the task again. Never read, unreadable, open, draft and closed are all unmet. This rule is separate from the existing reading of `#12` in text, which treats closed as a result and stays as it is.
+**A link condition is met only after a read said merged.** The core already keeps the last successful read of each link, which a failed or stale read does not replace, and a merge cannot be undone, so the task cannot be blocked again. Never read, unreadable, open, draft and closed are all unmet. This rule is separate from the existing reading of `#12` in text, which treats closed as a result and stays as it is.
 
 **A task is cleared** when it has at least one condition in `waits_for` or `waits_for_prs`, all of them are met, and `waiting_on` is empty. `cleared` is a new field. The existing `ready` keeps its meaning (every task in `waits_for` is closed), but the page and the dependency view stop saying "prerequisites done" while a link is still unmet, and an unmet link shows the task as waiting.
 
@@ -125,7 +125,7 @@ The requirement's six demonstrations run on fictional data:
 
 ## Upgrading and going back
 
-The database gains two columns on tasks (`waits_for_prs`, `needed_for`) and one table of merged links. It happens on first start; nothing is rewritten or removed.
+The database gains two columns on tasks (`waits_for_prs`, `needed_for`). It happens on first start; nothing is rewritten or removed.
 
 An earlier version opens the upgraded database and keeps working, including creating and changing tasks. It does not know the new fields: a task that waits only on a link looks unblocked there (running or stalled), and the values come back when the newer version runs again.
 

@@ -440,7 +440,7 @@
   "mm.noController": "{who} is waiting for a reply and no controller is running the space: {question}. You: have a session take over",
   "mm.quiet": "Session {name} and this card have been quiet for a long time, with no subtask running",
   "mm.quietMany": "Session {name} and {n} cards have been quiet for a long time, with no subtask running",
-  "mm.stalled": "Stopped: {text}",
+  "mm.stalled": "Stalled: {text}",
   "mm.unattached": "Session {name} is not linked to any task",
   "mm.waitController": "{who} is waiting for the controller: {question} (nothing for you to do)",
   "mm.waitReply": "{who} is waiting for a reply: {question}",
