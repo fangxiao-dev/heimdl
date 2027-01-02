@@ -3328,7 +3328,7 @@ class Scan(Base):
         self.store.settings("user", scan_enabled=False)
         self.store.settings("user", scan_enabled=True)
         self.assertFalse(self.store.spaces()["digest"]["enabled"])
-        self.assertEqual([c["text"] for c in self.store.changes(0)["changes"] if c["kind"] == "scan"], ["Model scan turned off", "Model scan turned on"])
+        self.assertEqual([c["text"] for c in self.store.changes(0)["changes"] if c["kind"] == "scan"], ["关闭了模型扫描", "开启了模型扫描"])
         self.clock.t += 301
         self.assertIsNone(self.store.spaces()["scan"])      # 扫描器没在报到：页面上没有开关
         with self.assertRaisesRegex(ValueError, "scan_enabled"):
