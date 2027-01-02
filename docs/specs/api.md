@@ -32,7 +32,7 @@ A write returns what was stored. `update`, `ask`, `answer`, `done`, `claim` and 
 | `POST /api/done` | `by id result`; `withdraw`, `revised` (required when the answer was revised) |
 | `POST /api/claim`, `POST /api/release` | `by session space` |
 | `POST /api/heartbeat` | `by`; `space session`. Marks someone as listening for 30 seconds |
-| `POST /api/settings` | `by`; `digest_enabled` (boolean), `digest_interval` (60 to 3600 seconds), `scan_enabled` (boolean). The two switches are independent |
+| `POST /api/settings` | `by`; `digest_enabled` (boolean), `digest_interval` (60 to 3600 seconds), `scan_enabled` (boolean). The two switches are independent, both off by default, and set from the page; no MCP tool or command sets them |
 | `POST /api/facts/sessions` | `by sessions[{name, state, question, detail, ref, cwd, link, error, updated_at, children, discovered}]` |
 | `POST /api/facts/prs` | `by prs[{url, state, ci, title, error, review, mergeable}]` |
 | `POST /api/facts/digest` | `by available results[]` |
@@ -51,7 +51,7 @@ A write returns what was stored. `update`, `ask`, `answer`, `done`, `claim` and 
 | `GET /api/spaces` | Home. `spaces[]` in display order, `unassigned[]`, `digest`, `scan` (`null` when no scanner runs), `user`, `lang`, `cursor`, `now` |
 | `GET /api/space?name=` | One space: its fields, `owner`, `tasks[]`, `decisions[]` and `loose_messages[]` not tied to a task, `groups[]`, `queued[]`, `tucked`, `graph`, `session_mismatches[]`, `unassigned[]`, `pending_count`, `waiters`, `agent_waiting`, `updated_at`, `updated_by`, `cursor` |
 | `GET /api/task?space=&task=` | A task card with all its decisions and messages, `related_tasks` and the latest 50 `changes` |
-| `GET /api/brief[?space=]` | A short overview for agents: unfinished `tasks`, open `decisions` and `messages`, `ready` (cleared tasks), `review` (`leads replies overdue paused cleared dead`), `spaces` with `owner`, `mismatches`, `hints`, `cursor`, and `closed` keys when one space is asked for |
+| `GET /api/brief[?space=]` | A short overview for agents: unfinished `tasks`, open `decisions` and `messages`, `ready` (cleared tasks), `review` (`leads answered replies overdue paused cleared dead`), `spaces` with `owner`, `mismatches`, `hints`, `cursor`, and `closed` keys when one space is asked for |
 | `GET /api/changes?since=` | Up to 500 changes after a cursor, each with a readable `text`, and the new `cursor` |
 | `GET /api/prs`, `GET /api/watched` | For adapters: links to read, and session names to keep watching |
 | `GET /api/digest` | For the digest: switch, interval and where each session stands |
@@ -136,7 +136,7 @@ Started only when the launcher configuration has `scan`. See [Looking again](tas
 
 ## Launcher configuration
 
-`port`, `db` (relative to the configuration file; default `data/board.db` in the repository), `lang` (`en` by default, or `zh`; passed to the server and the adapters), `user`, `allow_origin`, `digest{model, endpoint}`, `scan{model, endpoint}` (present, even as `{}`, starts the model scan) and `adapters`:
+`port`, `db` (relative to the configuration file; default `data/board.db` in the repository), `lang` (`en` by default, or `zh`; passed to the server and the adapters), `user`, `allow_origin`, `digest{model, endpoint}`, `scan{model, endpoint}` (present, even as `{}`, starts the scanner; no model is called until it is switched on in the settings panel) and `adapters`:
 
 | Adapter | Settings |
 |---|---|

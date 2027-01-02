@@ -42,9 +42,10 @@ def prompt(request: dict) -> str:
 
 def ask_model(key: str, request: dict, model: str, endpoint: str) -> tuple[list, dict]:
     """(线索, 用量)；失败抛 digest.DigestError。"""
-    body = {"model": model, "max_tokens": 2000, "thinking": {"type": "enabled"}, "reasoning_effort": "low",
+    # 上限要同时容下思考和答案：离线试跑里不限档时思考用到近 5 万 token
+    body = {"model": model, "max_tokens": 64000, "thinking": {"type": "enabled"}, "output_config": {"effort": "low"},
             "system": SYSTEM, "messages": [{"role": "user", "content": prompt(request)}]}
-    result, usage = digest.answer(digest.post_model(key, body, endpoint, timeout=120))
+    result, usage = digest.answer(digest.post_model(key, body, endpoint, timeout=600))
     leads = result.get("leads") if isinstance(result, dict) else None
     if not isinstance(leads, list):
         raise digest.DigestError(t("adapter.modelBad"), usage)

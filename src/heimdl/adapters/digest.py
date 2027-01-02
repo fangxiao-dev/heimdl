@@ -138,7 +138,7 @@ def ask_model(key: str, messages: list, name: str, model: str = MODEL, endpoint:
     if pending:
         payload["pending"] = pending
     # 开着思考但用最低档；上限要同时容下思考和答案
-    body = {"model": model, "max_tokens": 1500, "thinking": {"type": "enabled"}, "reasoning_effort": "low",
+    body = {"model": model, "max_tokens": 8000, "thinking": {"type": "enabled"}, "output_config": {"effort": "low"},
             "system": system_prompt(), "messages": [{"role": "user", "content": json.dumps(payload, ensure_ascii=False)}]}
     result, usage = answer(post_model(key, body, endpoint))
     try:

@@ -604,6 +604,22 @@ class Scan(Model):
             self.assertEqual((sent[-1][1]["answered"], "500" in sent[-1][1]["error"]), (False, True))
         self.assertEqual(len(self.seen), 3)
 
+    def test_effort_is_sent_the_way_the_api_reads_it_with_room_to_think(self):
+        self.respond('{"leads": []}')
+        scan.ask_model("fake", self.REQUEST, "m", self.url)
+        self.respond('{"summary": "在改", "attention": "", "kind": ""}')
+        digest.ask_model("fake", [{"role": "assistant", "text": "好", "time": ""}], "s", "m", self.url)
+        for body, room in zip((seen[1] for seen in self.seen), (60_000, 8_000)):
+            self.assertEqual((body["output_config"], "reasoning_effort" in body), ({"effort": "low"}, False))
+            self.assertGreaterEqual(body["max_tokens"], room)
+
+    def test_agents_are_given_no_way_to_flip_the_switches(self):
+        files = [APP / "mcp_server.py", APP / "tb.py", APP / "client.py", *(APP / "adapters").glob("*.py")]
+        for path in files:
+            text = path.read_text(encoding="utf-8")
+            for word in ("/api/settings", "scan_enabled", "digest_enabled"):
+                self.assertNotIn(word, text, path.name)
+
     def test_without_a_key_nothing_is_asked_of_the_model(self):
         sent = []
         with mock.patch.object(scan, "call", lambda url, path, body=None: sent.append(body) or {"request": None}), \
