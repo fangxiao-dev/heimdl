@@ -22,10 +22,10 @@ class Unreachable(BoardError):
 def inbox(url: str, by: str, space: str | None, session: str | None) -> dict:
     """agent 取件。不给 space 只取 session 认领的空间，免得把别人的标成“已看到”。"""
     if space:
-        return call(url, "/api/inbox", {"by": by, "space": space, "session": session})
+        return call(url, "/api/inbox", {"by": by, "space": space, "session": session, "review": True})
     if session:
         try:
-            return call(url, "/api/inbox", {"by": by, "session": session, "mine": True})
+            return call(url, "/api/inbox", {"by": by, "session": session, "mine": True, "review": True})
         except BoardError as exc:
             if "还没认领任何空间" not in str(exc):     # 核心 _own_spaces 的原话
                 raise

@@ -26,7 +26,7 @@ GETS = {"/api/texts": "texts", "/api/spaces": "spaces", "/api/space": "space", "
         "/api/changes": "changes", "/api/prs": "prs", "/api/watched": "watched", "/api/digest": "digest_plan"}
 POSTS = {"/api/update": "update", "/api/ask": "ask", "/api/answer": "answer", "/api/message": "message",
          "/api/inbox": "inbox", "/api/done": "done", "/api/claim": "claim", "/api/release": "release",
-         "/api/heartbeat": "heartbeat",
+         "/api/heartbeat": "heartbeat", "/api/recheck": "recheck",
          "/api/facts/sessions": "report_sessions", "/api/facts/prs": "report_prs",
          "/api/facts/digest": "report_digest", "/api/settings": "settings"}
 

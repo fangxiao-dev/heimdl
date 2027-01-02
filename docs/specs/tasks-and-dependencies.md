@@ -51,6 +51,23 @@ When `waits_for` and `waits_for_prs` are empty but a task says it is waiting, th
 
 A dependency means the later task **cannot** proceed. Doing tasks one at a time by choice is not a dependency and must not be recorded as one.
 
+## Looking again
+
+The board keeps four lists for whoever runs a space. They are worked out when read; nothing runs on a timer, and the page does not show them.
+
+| List | Contains | Delivered |
+|---|---|---|
+| `overdue` | Blocked tasks whose wait started, or was last confirmed, 6 hours ago or more. Those without `needed_for` come first | All together, at most every 6 hours |
+| `paused` | Paused tasks, marked when what they waited for has arrived | All together, once a day |
+| `cleared` | Cleared tasks the session running the space has not been told about | Once |
+| `dead` | Awaited links closed without merging, likewise | Once |
+
+A task is blocked when it is unfinished, not paused, not cleared, and waits for an open task or an unmerged link, has an outside wait, or a stage that says it is waiting. A task that already waits for the user is left out.
+
+The 6 hours restart only when what is awaited changes. Whoever runs the space can confirm that a task still waits (`recheck`), one task or many at once. Confirming is not a change to the task: it adds nothing to its history and moves nothing on the page. Waits that existed before this was recorded are due at once.
+
+`brief` and `board_status` show the current lists without taking them. `wait --hints`, `board_inbox` and `inbox` with a session name deliver them to the session that runs the space, or to whoever asks when nobody does.
+
 ## Displayed state
 
 For an active task, the first matching row applies:

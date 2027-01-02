@@ -10,6 +10,7 @@ import time
 from collections import Counter
 from contextlib import contextmanager
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import texts
 from wording import PR_READ, clip, say, pr_name
@@ -51,6 +52,8 @@ TASK_TEXT = ("title", "status", "next", "waiting_on", "state", "group", "stage",
 CONTENT_FIELDS = ("title", "status", "next", "stage", "waiting_on", "waits_for", "waits_for_prs", "needed_for")     # 写了就盖掉任务内容的字段
 TASK_LISTS = ("related", "sessions", "prs", "waits_for", "waits_for_prs")
 LIST_OPS = tuple(f"{op}_{name}" for name in TASK_LISTS for op in ("add", "remove"))
+OVERDUE_AFTER = 6 * 3600        # 卡着这么久（或上次确认过去这么久）就列出来重看，也是超时清单的投递间隔
+PAUSED_EVERY = 24 * 3600        # 搁置的每天过一遍
 SPACE_FIELDS = ("intro", "summary", "project_dir", "links")
 # “有更新”(seq) 只认他会关心的变化；他自己的操作、机器事实、心跳、摘要都不算。参数是拍板人的名字。
 NOTABLE = ("by<>? AND ((kind='task' AND field IN ('created','status','next','waiting_on','waits_for','waits_for_prs','state','stage'))"
@@ -85,6 +88,8 @@ CREATE TABLE IF NOT EXISTS sessions (name TEXT PRIMARY KEY, ref TEXT NOT NULL, s
 CREATE TABLE IF NOT EXISTS asks (session TEXT PRIMARY KEY, question TEXT NOT NULL, since REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS prs (url TEXT PRIMARY KEY, state TEXT NOT NULL, ci TEXT NOT NULL,
   title TEXT NOT NULL, error TEXT NOT NULL, read_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS told (space_id INTEGER NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL, mark TEXT NOT NULL,
+  at REAL NOT NULL, PRIMARY KEY (space_id, kind, key, mark));      -- 清单投递过什么
 CREATE TABLE IF NOT EXISTS pr_last (url TEXT PRIMARY KEY, state TEXT NOT NULL, ci TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS pr_extra (url TEXT PRIMARY KEY, review TEXT NOT NULL, mergeable TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS owners (space_id INTEGER PRIMARY KEY, session TEXT NOT NULL, by TEXT NOT NULL, at REAL NOT NULL);
@@ -137,22 +142,43 @@ def unmet(card) -> list[str]:
     return [p["url"] for p in card["pr_waits"] if not p["met"]]
 
 
-def wait_target(card, t) -> str:
-    """收起行上的分组名：在等哪件任务、哪个 PR、谁。短进度比 waiting_on 短而准，先看它；认不出归“其他”。"""
+def waiting_stage(stage: str) -> str:
+    """短进度写着在等时返回原文，否则空。"""
+    return stage if WAIT_STAGE.match(stage) else ""
+
+
+def conditions(card) -> str:
+    """卡等的条件（不分先后）：换了条件，解开时要重新说一次。"""
+    return json.dumps(sorted(card["waits_for"]) + sorted(card["waits_for_prs"]), ensure_ascii=False)
+
+
+def ordered(lists: dict) -> dict:
+    """清单收尾：超时的跨空间一起排（没写理由的在前，再按等得久），去掉空清单。"""
+    lists["overdue"].sort(key=lambda e: (bool(e.get("needed_for")), e.get("_since", 0)))
+    for entry in lists["overdue"]:
+        entry.pop("_since", None)
+    return {kind: entries for kind, entries in lists.items() if entries}
+
+
+def wait_target(card, t) -> tuple[str, str]:
+    """收起行上的（分组名, 链接）：在等哪件任务、哪个 PR、谁。短进度比 waiting_on 短而准，先看它；认不出归“其他”。
+
+    分组名是 PR 号时带上那条链接，好在不同仓库同号时分开；别的情况链接为空。
+    """
     titles = open_waits(card)
     if titles:
-        return t("core.waitTasks" if len(titles) > 1 else "core.waitTask", title=titles[0], n=len(titles), more=len(titles) - 1)
+        return t("core.waitTasks" if len(titles) > 1 else "core.waitTask", title=titles[0], n=len(titles), more=len(titles) - 1), ""
     texts = (card["stage"] if WAIT_STAGE.match(card["stage"]) else "", card["waiting_on"])
     if unmet(card):
-        return pr_name(unmet(card)[0])
+        return pr_name(unmet(card)[0]), unmet(card)[0]
     number = re.search(r"#\d+", " ".join(texts))
     if number:
-        return number[0]
+        return number[0], next((u for u in card["pr_refs"] + card["named"] if pr_name(u) == number[0]), "")
     for text in texts:
         for word, name in (("owner", ""), ("上游", "core.upstream"), ("正式版", "core.upstream"), ("检查", "core.checks"), ("CI", "core.checks")):
             if word in text:
-                return t(name) if name else word
-    return t("core.otherWait")
+                return t(name) if name else word, ""
+    return t("core.otherWait"), ""
 
 
 def user_of(db) -> str:
@@ -192,6 +218,13 @@ def migrate(db) -> None:
             if column not in have:
                 db.execute(f"ALTER TABLE tasks ADD COLUMN {column} {kind}")
         db.execute("PRAGMA user_version=5")
+    if db.execute("PRAGMA user_version").fetchone()[0] < 6:
+        # 6：什么时候开始等、什么时候确认过仍要等。升级前就有的等待记 0（不知道多久了），第一次清单就列出来。
+        have = [row[1] for row in db.execute("PRAGMA table_info(tasks)")]
+        for column in ("wait_since", "checked_at"):
+            if column not in have:
+                db.execute(f"ALTER TABLE tasks ADD COLUMN {column} REAL NOT NULL DEFAULT 0")
+        db.execute("PRAGMA user_version=6")
     db.execute("COMMIT")
 
 
@@ -308,10 +341,16 @@ class Store:
                     "wrote": self._wrote(db, mark)}
 
     def _write_task(self, db, by, space_id, item):
-        unknown = set(item) - {"key", *TASK_TEXT, *TASK_LISTS, *LIST_OPS}
+        unknown = set(item) - {"key", "recheck", *TASK_TEXT, *TASK_LISTS, *LIST_OPS}
         if unknown:
             raise ValueError(f"任务里有不认识的字段：{', '.join(sorted(unknown))}")
         key = text_of(item.get("key"), "key", True).strip()
+        recheck = item.get("recheck", False)
+        if not isinstance(recheck, bool):
+            raise ValueError("recheck 要是 true 或 false")
+        if recheck and not set(item) - {"key", "recheck"}:      # 只是确认仍要等：不算改内容
+            self._recheck(db, space_id, key)
+            return key
         fields = {k: text_of(item[k], k, k in ("title", "state")) for k in TASK_TEXT if k in item}
         if "group" in fields:
             fields["group"] = fields["group"].strip()
@@ -350,6 +389,12 @@ class Store:
         for name in ("prs", "waits_for_prs"):     # 新绑、新等的链接若只剩过期的旧读数，扔掉它，让上报方马上重读
             for url in set(json.loads(fields.get(name, "[]"))) - set(json.loads(old[name])):
                 db.execute("DELETE FROM prs WHERE url=? AND read_at<?", (url, now - PR_TTL))
+        if (any(n in fields and sorted(json.loads(fields[n])) != sorted(json.loads(old[n])) for n in ("waits_for", "waits_for_prs"))
+                or ("waiting_on" in fields and fields["waiting_on"] != old["waiting_on"])
+                or ("stage" in fields and waiting_stage(fields["stage"]) != waiting_stage(old["stage"]))):
+            db.execute("UPDATE tasks SET wait_since=? WHERE space_id=? AND key=?", (now, space_id, key))      # 等的换了，重新计时
+        if recheck:
+            db.execute("UPDATE tasks SET checked_at=? WHERE space_id=? AND key=?", (now, space_id, key))
         changed = False
         # 已收口的 key 又被拿来写内容，多半是撞名：没同时写 state 就拒绝。补链接、改分组这类整理照旧
         if old["state"] == "done" and "state" not in fields and any(
@@ -365,9 +410,117 @@ class Store:
                 db.execute("UPDATE tasks SET closed_at=? WHERE space_id=? AND key=?",
                            (now if value == "done" else None, space_id, key))
         if not changed and not created:
+            if recheck:       # 值都没变：只是确认，页面和变化记录不动
+                return key
             self._log(db, by, space_id, key, "confirm", key, "unchanged")
         db.execute("UPDATE tasks SET updated_at=?,updated_by=? WHERE space_id=? AND key=?", (now, by, space_id, key))
         return key
+
+    def _recheck(self, db, space_id, key):
+        if self._task(db, space_id, key)["state"] == "done":
+            raise ValueError(f"{key} 已经收口了，不用确认")
+        db.execute("UPDATE tasks SET checked_at=? WHERE space_id=? AND key=?", (self.now(), space_id, key))
+
+    def recheck(self, by, space=None, keys=None, overdue=False):
+        """看过了、仍要等：6 小时内不再列出来。不改内容，不进变化记录，页面不动。
+
+        overdue=True 时确认当前超时清单里的全部（给了 space 就只管那一个）。
+        """
+        text_of(by, "by", True)
+        if not isinstance(overdue, bool):
+            raise ValueError("overdue 要是 true 或 false")
+        if overdue and keys:
+            raise ValueError("keys 和 overdue 只能给一个：overdue 是确认超时清单里的全部")
+        with self._db() as db:
+            if overdue:
+                spaces = self._board(db)[0]
+                only = self._space(db, space)["id"] if space else None
+                found = [(ident, entry["key"]) for ident, value in spaces.items() if only is None or ident == only
+                         for entry in self._review(db, ident, value)["overdue"]]
+            else:
+                if not space or not keys:
+                    raise ValueError("要给 space 和 keys，或者 overdue=true")
+                ident = self._space(db, space)["id"]
+                found = [(ident, key) for key in list_of(keys, "keys")]
+            done = []
+            for ident, key in found:
+                self._recheck(db, ident, key)
+                row = db.execute("SELECT s.name AS space,t.key,t.title FROM tasks t JOIN spaces s ON s.id=t.space_id"
+                                 " WHERE t.space_id=? AND t.key=?", (ident, key)).fetchone()
+                done.append(dict(row))
+            return {"rechecked": done}
+
+    # ---- 重看清单 ----
+
+    def _blocked(self, card) -> bool:
+        """卡着、而且该派活的一方重看：没收口、没搁置、没解开，在等某样东西，且不是在等拍板人。"""
+        if card["state"] in ("done", "paused") or card["cleared"]:
+            return False
+        if any(d["status"] == "open" for d in card["decisions"]) or self._his_turn(card) or any(f["waiting"] for f in card["facts"]):
+            return False      # 在等拍板人，或会话停下来问着话（那个另有提醒）
+        return bool(open_waits(card) or unmet(card) or card["waiting_on"].strip() or WAIT_STAGE.match(card["stage"]))
+
+    def _review(self, db, space_id, space):
+        """一个空间当前的四张清单（不动任何记录）。cleared 和 dead 只列还没告诉过负责人的。"""
+        now, name = self.now(), space["name"]
+        told = {(r["kind"], r["key"], r["mark"]) for r in db.execute("SELECT kind,key,mark FROM told WHERE space_id=?", (space_id,))}
+        out = {"overdue": [], "paused": [], "cleared": [], "dead": []}
+        for card in space["cards"]:
+            if card["state"] == "done":
+                continue
+            base = {"space": name, "key": card["key"], "title": card["title"]}
+            mark = conditions(card)
+            if card["state"] == "paused":
+                out["paused"].append({**base, "cleared": card["cleared"]})
+            if card["cleared"] and ("cleared", card["key"], mark) not in told:
+                out["cleared"].append({**base, "state": card["state"]})
+            for link in card["pr_waits"]:
+                if link["state"] == "closed" and ("dead", card["key"], link["url"]) not in told:
+                    out["dead"].append({**base, "link": link["url"]})
+            since = max(card["wait_since"], card["checked_at"])
+            if self._blocked(card) and (not since or now - since >= OVERDUE_AFTER):
+                waiting = [f"「{title}」" for title in open_waits(card)] + [pr_name(u) for u in unmet(card)]
+                words = card["waiting_on"].strip() or waiting_stage(card["stage"])
+                out["overdue"].append({**base, "waiting": "、".join(waiting + ([clip(words, 60)] if words else [])),
+                                       **({"needed_for": card["needed_for"]} if card["needed_for"] else {}),
+                                       **({"hours": int((now - since) / 3600)} if since else {}), "_since": since})
+        return out
+
+    def _deliver(self, db, spaces, scope, session):
+        """投递给负责空间的会话（没人认领时是任何 agent）：解开和关掉的立刻给一次，超时的最多 6 小时一批，搁置的一天一批。"""
+        now, out = self.now(), {"overdue": [], "paused": [], "cleared": [], "dead": []}
+
+        def told(space_id, kind, key="", mark=""):
+            db.execute("INSERT OR REPLACE INTO told VALUES(?,?,?,?,?)", (space_id, kind, key, mark, now))
+
+        for ident, space in spaces.items():
+            if scope is not None and ident not in scope:
+                continue
+            owner = self._owner(db, ident)
+            if owner and session != owner:
+                continue
+            cards = {c["key"]: c for c in space["cards"]}
+            # 不再解开、链接不再是关着的：忘掉告诉过，下次再到时重新说
+            # shortcut: 两次取件之间又开又合看不出来；要紧的话改成记状态变化的时刻
+            for row in db.execute("SELECT kind,key,mark FROM told WHERE space_id=? AND kind IN ('cleared','dead')", (ident,)).fetchall():
+                card = cards.get(row["key"])
+                still = card and (card["cleared"] if row["kind"] == "cleared" else
+                                  any(p["url"] == row["mark"] and p["state"] == "closed" for p in card["pr_waits"]))
+                if not still:
+                    db.execute("DELETE FROM told WHERE space_id=? AND kind=? AND key=? AND mark=?", (ident, row["kind"], row["key"], row["mark"]))
+            lists = self._review(db, ident, space)
+            for entry in lists["cleared"]:
+                told(ident, "cleared", entry["key"], conditions(cards[entry["key"]]))
+                out["cleared"].append(entry)
+            for entry in lists["dead"]:
+                told(ident, "dead", entry["key"], entry["link"])
+                out["dead"].append(entry)
+            for kind, every in (("overdue", OVERDUE_AFTER), ("paused", PAUSED_EVERY)):
+                last = db.execute("SELECT at FROM told WHERE space_id=? AND kind=? AND key=''", (ident, kind)).fetchone()
+                if lists[kind] and (not last or now - last["at"] >= every):
+                    told(ident, kind)
+                    out[kind] += lists[kind]
+        return ordered(out)
 
     def _check_waits(self, db, space_id, keys):
         """整批写完再查：只能等本空间别的任务，不许成环。同一请求里先用后建是合法的。"""
@@ -522,10 +675,11 @@ class Store:
             self._log(db, by, row["space_id"], row["task"], table[:-1], f"{table[0]}{row['id']}", "seen")
         return True
 
-    def inbox(self, by, space=None, new_only=False, session=None, mine=False, hints=False):
+    def inbox(self, by, space=None, new_only=False, session=None, mine=False, hints=False, review=False):
         """还没处理完的答复和留言。new_only 只给没人看过的。read_only 列出这次只读不记的空间和它的负责人。
 
         mine 且不给 space：只看 session 负责的空间。hints：另给这些空间里还没给过这个取件方的线索。
+        review：另投递重看清单（见 _deliver）。
         """
         by = text_of(by, "by", True)
         session = text_of(session, "session").strip()
@@ -551,6 +705,8 @@ class Store:
                     if not db.execute("SELECT 1 FROM hint_seen WHERE session=? AND mark=? AND taker=?", key).fetchone():
                         db.execute("INSERT INTO hint_seen VALUES(?,?,?)", key)
                         picked["hints"].append(hint)
+            if review and by != self.user:
+                picked["review"] = self._deliver(db, self._board(db)[0], scope, session)
             return picked
 
     def done(self, by, id, result, withdraw=False, revised=None):
@@ -1091,13 +1247,24 @@ class Store:
         另给一项，不从 groups 里拿掉：还开着的旧页面照常显示全部行。
         """
         loud = {t["key"] for m in space["session_mismatches"] if m["loud"] for t in m["tasks"]}
-        return {c["key"]: wait_target(c, self.t) for c in space["cards"]
+        found = {c["key"]: wait_target(c, self.t) for c in space["cards"]
                 if c["display_state"] == "waiting" and c["key"] not in loud
                 and not c["decisions"] and not c["messages"] and not any(m["loud"] for m in c["mismatches"])
                 and not any(f["waiting"] or f["reply"] == "可能没收到" for f in c["facts"])
                 and not self._his_turn(c)
                 and not ((c["ready"] and not unmet(c)) or c["cleared"] or c["passed"] or c["unknown"])   # 有结果了，或认不准
                 and not (BARE_WAIT.match(c["stage"]) and not c["waiting_on"].strip() and not c["waits"] and not c["pr_waits"])}
+        links = {}
+        for label, url in found.values():
+            if url:
+                links.setdefault(label, set()).add(url)
+        # 两个仓库同一个号：带上仓库名分开（链接去掉末尾的 pull/号）；站点不同再带上站点
+        def full(label, url):
+            if not url or len(links.get(label, ())) < 2:
+                return label
+            host = urlsplit(url).netloc + "/" if len({urlsplit(u).netloc for u in links[label]}) > 1 else ""
+            return host + "/".join(urlsplit(url).path.strip("/").split("/")[:-2]) + label
+        return {key: full(label, url) for key, (label, url) in found.items()}
 
     def _his_turn(self, card) -> bool:
         return bool(self.his_turn.search(" ".join((card["stage"], card["waiting_on"], card["next"])))
@@ -1479,6 +1646,8 @@ class Store:
             out["ready"] = [{"space": s["name"], "key": c["key"], "title": c["title"]}      # 解开了、还没人动的
                             for ident, s in spaces.items() if only is None or ident == only
                             for c in s["cards"] if c["cleared"] and c["state"] != "paused"]
+            lists = [self._review(db, ident, s) for ident, s in spaces.items() if only is None or ident == only]
+            out["review"] = ordered({kind: [e for one in lists for e in one[kind]] for kind in ("overdue", "paused", "cleared", "dead")})
             out["spaces"] = [{**{k: spaces[r["id"]][k] for k in ("name", "intro", "project_dir", "owner")}} for r in db.execute(
                 "SELECT id FROM spaces WHERE (? IS NULL OR id=?) ORDER BY name", args)]
             if space:       # 只在看一个空间时列：哪些 key 用过了
