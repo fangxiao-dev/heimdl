@@ -22,14 +22,15 @@ def wait(url: str, space: str | None, by: str, me: str, interval: float, give_up
         try:
             call(url, "/api/heartbeat", {"by": me or by, "space": space, "session": me})
             found = call(url, "/api/inbox", {"by": by, "space": space, "new_only": True, "session": me,
-                                             "mine": True if space is None else None, "hints": hints or None})
+                                             "mine": True if space is None else None, "hints": hints or None,
+                                             "review": hints or None})
             failures = 0
         except Unreachable:
             failures += 1
             if failures >= give_up:
                 raise
         else:
-            if found["decisions"] or found["messages"] or found.get("hints"):
+            if found["decisions"] or found["messages"] or found.get("hints") or found.get("review"):
                 return found
         time.sleep(min(interval, 10))       # 心跳 30 秒过期，间隔不能拉太长
 
@@ -70,6 +71,10 @@ def build() -> argparse.ArgumentParser:
         task.add_argument(f"--{flag}", action="append", help="整体替换，可重复")
         task.add_argument(f"--add-{flag}", action="append", help="只加这一项")
         task.add_argument(f"--remove-{flag}", action="append", help="只减这一项")
+    again = command("recheck", "看过了、仍要等：6 小时内不再列进清单")
+    again.add_argument("space", nargs="?")
+    again.add_argument("key", nargs="*", help="任务短名，可以多个")
+    again.add_argument("--overdue", action="store_true", help="确认当前超时清单里的全部（可再给空间名收窄）")
     ask = command("ask", "提一件待定事项", "space", "question")
     for flag in ("task", "background", "suggestion", "session"):
         ask.add_argument(f"--{flag}")
@@ -83,7 +88,7 @@ def build() -> argparse.ArgumentParser:
     command("release", "放弃认领", "space", "session")
     waiting = command("wait", "等新的答复或留言，有了就打印并退出")
     waiting.add_argument("--space", help="不给就是自己负责的全部空间")
-    waiting.add_argument("--hints", action="store_true", help="出现新的线索（机器读出来的“可能在等你”）也退出")
+    waiting.add_argument("--hints", action="store_true", help="出现新的线索（机器读出来的“可能在等你”）或重看清单也退出")
     waiting.add_argument("--me", default=argparse.SUPPRESS, help="同全局的 --me，写在 wait 后面也认")
     waiting.add_argument("--interval", type=float, default=3)
     waiting.add_argument("--give-up", type=int, default=10, help="连续连不上多少次后退出")
@@ -118,6 +123,8 @@ def run(a) -> dict:
                   "remove_waits_for_prs": a.remove_waits_for_pr}
         item = {k: v for k, v in fields.items() if v is not None}
         return call(a.url, "/api/update", {"by": a.by, "space": a.space, "tasks": [item]})
+    if a.command == "recheck":
+        return call(a.url, "/api/recheck", {"by": a.by, "space": a.space, "keys": a.key or None, "overdue": a.overdue})
     if a.command == "ask":
         return call(a.url, "/api/ask", {"by": a.by, "space": a.space, "question": a.question, "task": a.task,
                                         "background": a.background, "options": a.option,

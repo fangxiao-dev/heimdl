@@ -22,7 +22,7 @@ The web page, the MCP server and the command line all call the same local HTTP A
 | `board_resolve` | Record that one was handled, with its result |
 | `board_claim` | Take or release responsibility for a space |
 
-Write tools return only what changed, plus the mismatches in that space. `board_status` lists under `ready` the tasks whose waits have all arrived.
+Write tools return only what changed, plus the mismatches in that space. `board_status` lists under `ready` the tasks whose waits have all arrived, and under `review` the [lists to look at again](tasks-and-dependencies.md#looking-again).
 
 An MCP server cannot wake an idle agent. To be woken, an agent keeps the wait command running, or its host's adapter does the waking.
 

@@ -25,7 +25,8 @@ A write returns what was stored. `update`, `ask`, `answer`, `done`, `claim` and 
 | `POST /api/ask` | `by space question`; `task background options[] suggestion session` |
 | `POST /api/answer` | `by id`; `choice note via` (`page` or `chat`), `result session` |
 | `POST /api/message` | `by space text`; `task` |
-| `POST /api/inbox` | `by`; `space session mine new_only hints`. Returns `decisions messages read_only` |
+| `POST /api/inbox` | `by`; `space session mine new_only hints review`. Returns `decisions messages read_only`, and with `review` the [lists to look at again](tasks-and-dependencies.md#looking-again) it delivers |
+| `POST /api/recheck` | `by`; `space` and `keys[]`, or `overdue: true` with an optional `space`. Returns `rechecked` |
 | `POST /api/done` | `by id result`; `withdraw`, `revised` (required when the answer was revised) |
 | `POST /api/claim`, `POST /api/release` | `by session space` |
 | `POST /api/heartbeat` | `by`; `space session`. Marks someone as listening for 30 seconds |
@@ -36,7 +37,7 @@ A write returns what was stored. `update`, `ask`, `answer`, `done`, `claim` and 
 
 ### Task fields
 
-`key` (required), `title` (required for a new task), `status`, `next`, `waiting_on`, `needed_for`, `state` (`active planned paused done`), `group`, `stage` (at most 12 characters), and the lists `waits_for`, `waits_for_prs` (full `https` links), `sessions`, `prs`, `related`. Sending a list replaces it; `add_<name>` and `remove_<name>` change one entry. Only the fields sent are changed, and one request succeeds or fails as a whole.
+`key` (required), `title` (required for a new task), `status`, `next`, `waiting_on`, `needed_for`, `state` (`active planned paused done`), `group`, `stage` (at most 12 characters), and the lists `waits_for`, `waits_for_prs` (full `https` links), `sessions`, `prs`, `related`. `recheck: true` confirms that the task still waits; sent alone it changes nothing else. Sending a list replaces it; `add_<name>` and `remove_<name>` change one entry. Only the fields sent are changed, and one request succeeds or fails as a whole.
 
 ## Reading
 
@@ -46,14 +47,14 @@ A write returns what was stored. `update`, `ask`, `answer`, `done`, `claim` and 
 | `GET /api/spaces` | Home. `spaces[]` in display order, `unassigned[]`, `digest`, `user`, `lang`, `cursor`, `now` |
 | `GET /api/space?name=` | One space: its fields, `owner`, `tasks[]`, `decisions[]` and `loose_messages[]` not tied to a task, `groups[]`, `queued[]`, `tucked`, `graph`, `session_mismatches[]`, `unassigned[]`, `pending_count`, `waiters`, `agent_waiting`, `updated_at`, `updated_by`, `cursor` |
 | `GET /api/task?space=&task=` | A task card with all its decisions and messages, `related_tasks` and the latest 50 `changes` |
-| `GET /api/brief[?space=]` | A short overview for agents: unfinished `tasks`, open `decisions` and `messages`, `ready` (cleared tasks), `spaces` with `owner`, `mismatches`, `hints`, `cursor`, and `closed` keys when one space is asked for |
+| `GET /api/brief[?space=]` | A short overview for agents: unfinished `tasks`, open `decisions` and `messages`, `ready` (cleared tasks), `review` (`overdue paused cleared dead`), `spaces` with `owner`, `mismatches`, `hints`, `cursor`, and `closed` keys when one space is asked for |
 | `GET /api/changes?since=` | Up to 500 changes after a cursor, each with a readable `text`, and the new `cursor` |
 | `GET /api/prs`, `GET /api/watched` | For adapters: links to read, and session names to keep watching |
 | `GET /api/digest` | For the digest: switch, interval and where each session stands |
 
 ### Task card
 
-The stored task fields (including `closed_at`, `updated_at`, `updated_by`) plus:
+The stored task fields (including `closed_at`, `updated_at`, `updated_by`, `wait_since`, `checked_at`) plus:
 
 - `display_state`: `running waiting stalled planned paused done`. The rules are in [Tasks and dependencies](tasks-and-dependencies.md#displayed-state).
 - `decisions[]`, `messages[]`: not yet processed.
@@ -118,6 +119,7 @@ Write tools return `ok` with the id or fields that changed, and `mismatches` whe
 | `ask <space> <question> [--task --background --option --suggestion --session]` | Ask the user |
 | `inbox [--space]`, `done <id> <result>`, `chat <id> <words> [--result]` | Handle answers. Without `--me` or `TB_SESSION`, `inbox` only reads and marks nothing, with or without `--space` |
 | `claim <space> <session>`, `release <space> <session>` | Responsibility for a space |
+| `recheck <space> <key>...`, `recheck --overdue [space]` | Confirm that tasks still wait |
 | `wait --me SESSION [--space X] [--hints]` | Block until an uncollected answer or message arrives, print it, exit 0 |
 
 ## Session digest

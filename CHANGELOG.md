@@ -14,4 +14,5 @@ Notable changes for people who use Heimdl. Nothing has been released yet.
 - `tb inbox --space` no longer marks anything as seen unless a session is named (`--me` or `TB_SESSION`).
 - A task can wait for pull requests to be merged (`waits_for_prs`), wherever they are. When they are, it shows as able to move.
 - The database gains two columns on first start. An earlier version still opens it; see [Going back](docs/hands-on/going-back-a-version.md).
+- Tasks that have waited for six hours, set-aside tasks, finished waits and closed pull requests are listed for the agent running the space (`brief`, `wait --hints`, `board_inbox`); `tb recheck` confirms that they still wait.
 - The page is in English, or in Chinese with `--lang zh`. English is the default; a database written under either opens under both.

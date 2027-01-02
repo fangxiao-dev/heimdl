@@ -945,7 +945,7 @@ class Rules(Base):
         brief = self.store.brief("甲")
         self.assertEqual(brief["tasks"], [{"space": "甲", "key": "t1", "title": "任务一"}])
         self.assertEqual(set(brief),
-                         {"tasks", "decisions", "messages", "ready", "cursor", "mismatches", "hints", "spaces", "closed"})
+                         {"tasks", "decisions", "messages", "ready", "review", "cursor", "mismatches", "hints", "spaces", "closed"})
 
     # ---- 分组 ----
 
@@ -984,7 +984,7 @@ class Rules(Base):
         self.store = Store(self.db, self.clock)                 # 再开一次不重复补
         self.assertEqual(self.card()["group"], "第一批")
         db = sqlite3.connect(self.db)
-        self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 5)
+        self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 6)
         db.close()
 
     def test_groups_split_rows_closed_and_queued(self):
@@ -1081,7 +1081,7 @@ class Rules(Base):
         self.store = Store(self.db, self.clock)                 # 再开一次不重复补
         self.assertEqual(self.card()["stage"], "等上游评审")
         db = sqlite3.connect(self.db)
-        self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 5)
+        self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 6)
         db.close()
 
     # ---- 一个会话挂几张卡时的“还是旧的” ----
@@ -2815,7 +2815,7 @@ class CheckedWaits(Base):
         self.store = Store(self.db, self.clock)
         after = self.card()
         db = sqlite3.connect(self.db)
-        self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 5)
+        self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 6)
         db.close()
         self.assertEqual({k: before[k] for k in ("waiting_on", "stage", "display_state", "waits", "passed", "unknown")},
                          {k: after[k] for k in ("waiting_on", "stage", "display_state", "waits", "passed", "unknown")})
@@ -2839,6 +2839,175 @@ class CheckedWaits(Base):
             with self.subTest(args):
                 got = mcp_server.run_tool(url, "board_status", args, "p")
                 self.assertEqual([r["key"] for r in got["ready"]], ["a"])
+
+
+class ReviewLists(Base):
+    """卡着的定时列给派活的一方重看：超时 6 小时一批、搁置一天一批、解开和关掉立刻一次。"""
+    PR = "https://github.com/{}/pull/{}"
+
+    def setUp(self):
+        super().setUp()
+        self.clock = Clock()
+        self.store = Store(self.db, self.clock)
+        self.store.update("p", "甲", intro="一摊事", tasks=[{"key": "a", "title": "等回信"}])
+
+    def put(self, key, space="甲", **fields):
+        self.store.update("p", space, tasks=[{"key": key, **fields}])
+
+    def hours(self, n):
+        self.clock.t += n * 3600
+
+    def lists(self):
+        return {k: [e["key"] for e in v] for k, v in self.store.brief()["review"].items()}
+
+    def take(self, session="boss", **more):
+        got = self.store.inbox("boss", session=session, review=True, **more).get("review", {})
+        return {k: [e["key"] for e in v] for k, v in got.items()}
+
+    def read(self, repo, number, state):
+        self.store.report_prs("github", [{"url": self.PR.format(repo, number), "state": state, "ci": "passed"}])
+
+    def test_listed_after_six_hours_and_quiet_for_six_after_confirming(self):
+        self.put("a", waiting_on="法务回信")
+        self.hours(5)
+        self.assertEqual((self.lists(), self.take()), ({}, {}))
+        self.hours(1)
+        self.assertEqual(self.lists(), {"overdue": ["a"]})
+        self.assertEqual(self.store.brief()["review"]["overdue"][0], {"space": "甲", "key": "a", "title": "等回信", "waiting": "法务回信", "hours": 6})
+        self.assertEqual(self.take(), {"overdue": ["a"]})
+        self.assertEqual(self.take(), {})      # 6 小时内不再投递，看概览还在
+        self.assertEqual(self.lists(), {"overdue": ["a"]})
+        before = (self.store.space("甲")["seq"], self.store.task("甲", "a")["updated_at"], self.store.changes(0)["cursor"])
+        self.store.recheck("p", "甲", ["a"])
+        self.assertEqual((self.store.space("甲")["seq"], self.store.task("甲", "a")["updated_at"], self.store.changes(0)["cursor"]), before)      # 页面不动
+        self.assertEqual(self.lists(), {})
+        self.hours(5)
+        self.assertEqual(self.lists(), {})
+        self.hours(1)
+        self.assertEqual((self.lists(), self.take()), ({"overdue": ["a"]}, {"overdue": ["a"]}))
+
+    def test_only_a_changed_wait_restarts_the_clock(self):
+        self.put("a", waiting_on="法务回信", stage="等回信")
+        self.hours(7)
+        self.put("a", status="别的进展", waiting_on="法务回信", stage="等回信")      # 原样重写不算
+        self.assertEqual(self.lists(), {"overdue": ["a"]})
+        self.put("a", stage="等第二轮回信")
+        self.assertEqual(self.lists(), {})
+        self.hours(7)
+        self.put("a", waiting_on="法务第二次回信")
+        self.assertEqual(self.lists(), {})
+
+    def test_what_counts_as_blocked(self):
+        self.put("b", title="等前置", waits_for=["a"])
+        self.put("c", title="计划中在等", state="planned", waits_for_prs=[self.PR.format("u/r", 1)])
+        self.put("d", title="在做", stage="在改")
+        self.put("e", title="等他拍板", stage="等你定")
+        self.put("f", title="有要他定的", waiting_on="外部")
+        self.store.ask("p", "甲", "选哪个？", task="f")
+        self.put("g", title="收口了", state="done", waiting_on="")
+        self.put("h", title="都到了", waits_for=["g"], stage="等合")
+        self.hours(7)
+        self.assertEqual(self.lists()["overdue"], ["b", "c"])
+        self.assertEqual(self.lists()["cleared"], ["h"])
+
+    def test_those_without_a_reason_come_first(self):
+        self.put("a", waiting_on="甲方", needed_for="发版")
+        self.hours(1)
+        self.put("b", title="晚一点才开始等的", waiting_on="乙方")
+        self.hours(8)
+        self.assertEqual(self.lists()["overdue"], ["b", "a"])
+
+    def test_paused_only_in_the_daily_list_and_cleared_and_dead_once(self):
+        self.put("a", state="paused", waiting_on="以后再说")
+        self.put("b", title="等两个", waits_for_prs=[self.PR.format("u/r", 1), self.PR.format("u/r", 2)])
+        self.put("c", title="等一个", waits_for_prs=[self.PR.format("u/r", 3)])
+        self.hours(7)
+        self.read("u/r", 1, "closed")
+        self.read("u/r", 2, "open")
+        self.read("u/r", 3, "merged")
+        self.assertEqual(self.take(), {"overdue": ["b"], "paused": ["a"], "cleared": ["c"], "dead": ["b"]})
+        self.assertEqual(self.take(), {})
+        self.assertEqual(self.lists(), {"overdue": ["b"], "paused": ["a"]})
+        self.hours(7)
+        self.assertEqual(self.take(), {"overdue": ["b"]})      # 搁置的一天才再来一次
+        self.hours(18)
+        self.assertEqual(self.take()["paused"], ["a"])
+        self.put("c", waits_for_prs=[self.PR.format("u/r", 4)])      # 换了等的东西，解开时再告诉一次
+        self.read("u/r", 4, "merged")
+        self.assertEqual(self.take()["cleared"], ["c"])
+
+    def test_only_the_session_running_the_space_takes_delivery(self):
+        self.put("a", waiting_on="法务回信")
+        self.store.claim("boss", "boss", "甲")
+        self.hours(7)
+        self.assertEqual((self.take(session="other"), self.take(session="")), ({}, {}))
+        self.assertEqual(self.store.inbox("user", review=True).get("review"), None)
+        self.assertNotIn("review", self.store.inbox("boss", session="boss"))      # 没要清单的取件不投递
+        self.assertEqual(self.take(mine=True), {"overdue": ["a"]})
+
+    def test_nothing_waiting_means_nothing_to_deliver(self):
+        self.put("a", status="在做", stage="在改")
+        self.hours(48)
+        self.assertEqual((self.lists(), self.take()), ({}, {}))
+        self.assertEqual(self.store.inbox("boss", session="boss", review=True)["review"], {})
+
+    def test_old_waits_are_due_at_once_and_can_be_confirmed_in_one_go(self):
+        self.put("a", waiting_on="法务回信")
+        self.put("b", title="另一件", waiting_on="设计稿")
+        self.store.update("p", "乙", intro="另一摊", tasks=[{"key": "z", "title": "别处的", "waiting_on": "外部"}])
+        db = sqlite3.connect(self.db)
+        db.executescript("ALTER TABLE tasks DROP COLUMN wait_since; ALTER TABLE tasks DROP COLUMN checked_at;"
+                         " DROP TABLE told; PRAGMA user_version=5;")
+        db.close()
+        self.store = Store(self.db, self.clock)
+        self.assertEqual(sorted(self.lists()["overdue"]), ["a", "b", "z"])
+        self.assertNotIn("hours", self.store.brief()["review"]["overdue"][0])      # 不知道等了多久就不说
+        got = self.store.recheck("p", "甲", overdue=True)["rechecked"]
+        self.assertEqual(sorted(e["key"] for e in got), ["a", "b"])
+        self.assertEqual(self.lists()["overdue"], ["z"])
+        self.assertEqual([e["key"] for e in self.store.recheck("p", overdue=True)["rechecked"]], ["z"])
+        self.assertEqual(self.lists(), {})
+        for bad, word in (({"space": "甲"}, "keys"), ({"space": "甲", "keys": ["nope"]}, "没有任务")):
+            with self.subTest(bad), self.assertRaisesRegex((ValueError, LookupError), word):
+                self.store.recheck("p", **bad)
+
+    def test_the_command_line_mcp_and_wait_carry_the_lists(self):
+        server = make_server(self.db, 0)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        url = f"http://127.0.0.1:{server.server_address[1]}"
+
+        def tb(*args):
+            done = subprocess.run([sys.executable, str(APP / "tb.py"), "--url", url, "--by", "boss", *args],
+                                  capture_output=True, env={k: v for k, v in ENV.items() if k != "TB_SESSION"}, timeout=40)
+            self.assertEqual(done.returncode, 0, done.stderr.decode("utf-8", "replace"))
+            return json.loads(done.stdout.decode("utf-8"))
+
+        self.put("a", waiting_on="法务回信")
+        self.put("b", title="另一件", waiting_on="设计稿")
+        tb("claim", "甲", "boss")
+        db = sqlite3.connect(self.db)
+        db.execute("UPDATE tasks SET wait_since=0")
+        db.commit()
+        db.close()
+        for args in ({}, {"since": 0}):
+            with self.subTest(args):
+                got = mcp_server.run_tool(url, "board_status", args, "boss")
+                self.assertEqual(len(got["review"]["overdue"]), 2)
+        self.assertEqual(len(tb("--me", "boss", "wait", "--hints", "--interval", "1")["review"]["overdue"]), 2)
+        self.assertEqual(mcp_server.run_tool(url, "board_inbox", {"session": "boss"}, "boss").get("review"), {})      # 刚投递过
+        self.assertEqual([e["key"] for e in tb("recheck", "甲", "a")["rechecked"]], ["a"])
+        mcp_server.run_tool(url, "board_update", {"space": "甲", "tasks": [{"key": "b", "recheck": True}]}, "boss")
+        self.assertEqual(mcp_server.run_tool(url, "board_status", {}, "boss").get("review"), None)
+        self.assertEqual(tb("recheck", "--overdue")["rechecked"], [])
+
+    def test_the_same_number_in_two_repositories_is_not_one_group(self):
+        self.put("a", waits_for_prs=[self.PR.format("u/app", 7)])
+        self.put("b", title="另一个仓库", waits_for_prs=[self.PR.format("u/site", 7)])
+        self.assertEqual(self.store.space("甲")["tucked"], {"a": "u/app#7", "b": "u/site#7"})
+        self.put("b", waits_for_prs=[self.PR.format("u/app", 7)])
+        self.assertEqual(self.store.space("甲")["tucked"], {"a": "#7", "b": "#7"})
 
 
 class Graph(Base):
